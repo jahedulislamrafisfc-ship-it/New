@@ -355,13 +355,21 @@ export async function saveGiftToFirestore(params: {
 
   try {
     const ref = doc(db, 'gifts', slug);
-    const existing = await getDoc(ref);
-    if (existing.exists()) {
-      await updateDoc(ref, {
-        ...payload,
-        createdAt: existing.data().createdAt,
-        updatedAt: serverTimestamp(),
-      });
+    if (params.slug && /^[a-zA-Z0-9_-]{6,32}$/.test(params.slug)) {
+      const existing = await getDoc(ref);
+      if (existing.exists()) {
+        await updateDoc(ref, {
+          ...payload,
+          createdAt: existing.data().createdAt,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(ref, {
+          ...payload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
     } else {
       await setDoc(ref, {
         ...payload,
