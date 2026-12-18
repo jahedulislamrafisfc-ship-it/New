@@ -1,0 +1,121 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Hind Siliguri", system-ui, -apple-system, sans-serif;
+  --font-bangla-serif: "Tiro Bangla", "Hind Siliguri", Georgia, serif;
+  --font-display: "Playfair Display", "Tiro Bangla", Georgia, serif;
+}
+
+:root {
+  color-scheme: light;
+  --gallery-bg: #fff5f2;
+  --gallery-ink: #2c1621;
+  --gallery-muted: #6f4c5c;
+  --gallery-accent: #cf4370;
+  --gallery-accent-deep: #98234a;
+  --gallery-gold: #c99749;
+  --gallery-surface: #ffffff;
+  --gallery-line: #ecd7ce;
+  --plaque-bg: #17161a;
+  --plaque-ink: #f2ece0;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--gallery-bg);
+  color: var(--gallery-ink);
+  font-family: "Hind Siliguri", system-ui, -apple-system, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  overflow: hidden;
+}
+
+/* Smooth compositor-only animations */
+@keyframes floatHeart {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.85) rotate(0deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.78;
+  }
+  85% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: translate3d(var(--drift-x, 18px), -108vh, 0) scale(1.12) rotate(var(--rot, 24deg));
+    opacity: 0;
+  }
+}
+
+@keyframes riseFade {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes scaleFade {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-float-heart {
+  animation: floatHeart linear forwards;
+  will-change: transform, opacity;
+}
+
+.animate-rise-fade {
+  animation: riseFade 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-scale-fade {
+  animation: scaleFade 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Scrollbar styling for admin view */
+.admin-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+
+.admin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.admin-scroll::-webkit-scrollbar-thumb {
+  background-color: #dec0c9;
+  border-radius: 9999px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-float-heart,
+  .animate-rise-fade,
+  .animate-scale-fade {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

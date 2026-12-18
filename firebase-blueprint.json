@@ -1,0 +1,154 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Registered customer account summary (only readable by the owner or admins).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string", "description": "Google account display name" },
+        "email": { "type": "string", "format": "email", "description": "Verified Google account email" },
+        "photoURL": { "type": "string", "description": "Optional avatar URL" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "First sign-in timestamp" },
+        "lastLoginAt": { "type": "string", "format": "date-time", "description": "Most recent sign-in timestamp" }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "lastLoginAt"]
+    },
+    "Entitlement": {
+      "title": "Entitlement",
+      "description": "Customer lifetime sharing entitlement. Only admins can create, update, or revoke.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Customer UID" },
+        "lifetimeAccess": { "type": "boolean", "description": "Whether lifetime gift link sharing is unlocked" },
+        "plan": { "type": "string", "enum": ["free", "lifetime"], "description": "Plan tier" },
+        "source": { "type": "string", "enum": ["payment", "manual"], "description": "How access was granted" },
+        "grantedBy": { "type": "string", "description": "Admin email or UID who granted access" },
+        "grantedAt": { "type": "string", "format": "date-time", "description": "Grant timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last modification timestamp" },
+        "note": { "type": "string", "description": "Optional admin note" }
+      },
+      "required": ["uid", "lifetimeAccess", "plan", "source", "grantedBy", "updatedAt", "note"]
+    },
+    "PaymentRequest": {
+      "title": "PaymentRequest",
+      "description": "Manual bKash or Nagad payment submission awaiting admin verification.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Submitting customer UID" },
+        "userName": { "type": "string", "description": "Customer name" },
+        "userEmail": { "type": "string", "format": "email", "description": "Customer email" },
+        "method": { "type": "string", "enum": ["bkash", "nagad"], "description": "Payment wallet method" },
+        "senderNumber": { "type": "string", "description": "Sender mobile number" },
+        "trxId": { "type": "string", "description": "Transaction ID from bKash/Nagad" },
+        "amount": { "type": "number", "description": "Amount paid in BDT" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"], "description": "Review status" },
+        "adminNote": { "type": "string", "description": "Optional admin review note" },
+        "reviewedBy": { "type": "string", "description": "Reviewer email" },
+        "reviewedAt": { "type": "string", "format": "date-time", "description": "Review timestamp" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Submission timestamp" }
+      },
+      "required": [
+        "userId",
+        "userName",
+        "userEmail",
+        "method",
+        "senderNumber",
+        "trxId",
+        "amount",
+        "status",
+        "adminNote",
+        "reviewedBy",
+        "createdAt"
+      ]
+    },
+    "Gift": {
+      "title": "Gift",
+      "description": "3D Love Gallery gift configuration and photo metadata (up to 12 photos).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "description": "Creator UID" },
+        "title": { "type": "string", "description": "Gallery title" },
+        "names": { "type": "string", "description": "Combined couple label" },
+        "boyName": { "type": "string", "description": "Boy character name" },
+        "girlName": { "type": "string", "description": "Girl character name" },
+        "proposer": { "type": "string", "enum": ["boy", "girl"], "description": "Who kneels and proposes" },
+        "message": { "type": "string", "description": "Heartfelt museum plaque message" },
+        "question": { "type": "string", "description": "Proposal question" },
+        "yes": { "type": "string", "description": "Celebration message" },
+        "photos": { "type": "array", "description": "Up to 12 photo metadata items" },
+        "isPublished": { "type": "boolean", "description": "True only if owner has lifetime access or admin published" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update timestamp" }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "names",
+        "boyName",
+        "girlName",
+        "proposer",
+        "message",
+        "question",
+        "yes",
+        "photos",
+        "isPublished",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PaymentSettings": {
+      "title": "PaymentSettings",
+      "description": "Public checkout configuration editable only by admins.",
+      "type": "object",
+      "properties": {
+        "priceBdt": { "type": "number", "description": "One-time lifetime access price in BDT" },
+        "bkashNumber": { "type": "string", "description": "bKash Personal/Merchant number" },
+        "nagadNumber": { "type": "string", "description": "Nagad Personal/Merchant number" },
+        "supportWhatsapp": { "type": "string", "description": "Admin WhatsApp number for quick verification" },
+        "instructions": { "type": "string", "description": "Bengali checkout instructions" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last updated timestamp" }
+      },
+      "required": ["priceBdt", "bkashNumber", "nagadNumber", "supportWhatsapp", "instructions", "updatedAt"]
+    },
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Registry of additional authorized admin UIDs.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "description": "Admin email" },
+        "addedAt": { "type": "string", "format": "date-time", "description": "Added timestamp" }
+      },
+      "required": ["email", "addedAt"]
+    }
+  },
+  "auth": {
+    "providers": ["google.com"]
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Customer account summary, readable/listable only by the owner or admins."
+    },
+    "/entitlements/{uid}": {
+      "schema": { "$ref": "#/entities/Entitlement" },
+      "description": "Lifetime access flags. Managed strictly by admins."
+    },
+    "/paymentRequests/{reqId}": {
+      "schema": { "$ref": "#/entities/PaymentRequest" },
+      "description": "bKash/Nagad payment verification queue."
+    },
+    "/gifts/{slug}": {
+      "schema": { "$ref": "#/entities/Gift" },
+      "description": "Shareable 3D Love Gallery gifts. Published gifts are publicly viewable without login."
+    },
+    "/siteSettings/{docId}": {
+      "schema": { "$ref": "#/entities/PaymentSettings" },
+      "description": "Site-wide payment settings document (docId: payment)."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminMember" },
+      "description": "Authorized admin accounts."
+    }
+  }
+}

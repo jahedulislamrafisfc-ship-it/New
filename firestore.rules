@@ -1,0 +1,230 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'jahedulislamitsc@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function hasLifetimeAccess(uid) {
+      return exists(/databases/$(database)/documents/entitlements/$(uid)) &&
+        get(/databases/$(database)/documents/entitlements/$(uid)).data.lifetimeAccess == true;
+    }
+
+    function isValidUser(data, uid) {
+      return data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'lastLoginAt']) &&
+        data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'lastLoginAt']) &&
+        data.uid == uid &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 600)) &&
+        data.createdAt is timestamp &&
+        data.lastLoginAt is timestamp;
+    }
+
+    function isValidEntitlement(data, uid) {
+      return data.keys().hasOnly(['uid', 'lifetimeAccess', 'plan', 'source', 'grantedBy', 'grantedAt', 'updatedAt', 'note']) &&
+        data.keys().hasAll(['uid', 'lifetimeAccess', 'plan', 'source', 'grantedBy', 'updatedAt', 'note']) &&
+        data.uid == uid &&
+        data.lifetimeAccess is bool &&
+        data.plan in ['free', 'lifetime'] &&
+        data.source in ['payment', 'manual'] &&
+        data.grantedBy is string && data.grantedBy.size() <= 200 &&
+        (!('grantedAt' in data) || data.grantedAt is timestamp) &&
+        data.updatedAt is timestamp &&
+        data.note is string && data.note.size() <= 300;
+    }
+
+    function isValidPaymentRequest(data) {
+      return data.keys().hasOnly([
+          'userId', 'userName', 'userEmail', 'method', 'senderNumber',
+          'trxId', 'amount', 'status', 'adminNote', 'reviewedBy',
+          'reviewedAt', 'createdAt'
+        ]) &&
+        data.keys().hasAll([
+          'userId', 'userName', 'userEmail', 'method', 'senderNumber',
+          'trxId', 'amount', 'status', 'adminNote', 'reviewedBy', 'createdAt'
+        ]) &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120 &&
+        data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 200 &&
+        data.method in ['bkash', 'nagad'] &&
+        data.senderNumber is string && data.senderNumber.size() >= 8 && data.senderNumber.size() <= 24 &&
+        data.trxId is string && data.trxId.size() >= 4 && data.trxId.size() <= 60 &&
+        (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 100000 &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        data.adminNote is string && data.adminNote.size() <= 300 &&
+        data.reviewedBy is string && data.reviewedBy.size() <= 200 &&
+        (!('reviewedAt' in data) || data.reviewedAt is timestamp) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidGift(data) {
+      return data.keys().hasOnly([
+          'ownerId', 'title', 'names', 'boyName', 'girlName', 'proposer',
+          'message', 'question', 'yes', 'photos', 'isPublished',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasAll([
+          'ownerId', 'title', 'names', 'boyName', 'girlName', 'proposer',
+          'message', 'question', 'yes', 'photos', 'isPublished',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+        data.names is string && data.names.size() <= 100 &&
+        data.boyName is string && data.boyName.size() >= 1 && data.boyName.size() <= 50 &&
+        data.girlName is string && data.girlName.size() >= 1 && data.girlName.size() <= 50 &&
+        data.proposer in ['boy', 'girl'] &&
+        data.message is string && data.message.size() <= 800 &&
+        data.question is string && data.question.size() >= 1 && data.question.size() <= 200 &&
+        data.yes is string && data.yes.size() >= 1 && data.yes.size() <= 250 &&
+        data.photos is list && data.photos.size() <= 12 &&
+        data.isPublished is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentSettings(data) {
+      return data.keys().hasOnly([
+          'priceBdt', 'bkashNumber', 'nagadNumber', 'supportWhatsapp', 'instructions', 'updatedAt'
+        ]) &&
+        data.keys().hasAll([
+          'priceBdt', 'bkashNumber', 'nagadNumber', 'supportWhatsapp', 'instructions', 'updatedAt'
+        ]) &&
+        (data.priceBdt is int || data.priceBdt is float) && data.priceBdt >= 0 && data.priceBdt <= 100000 &&
+        data.bkashNumber is string && data.bkashNumber.size() <= 30 &&
+        data.nagadNumber is string && data.nagadNumber.size() <= 30 &&
+        data.supportWhatsapp is string && data.supportWhatsapp.size() <= 30 &&
+        data.instructions is string && data.instructions.size() <= 800 &&
+        data.updatedAt is timestamp;
+    }
+
+    // Health check document used by client testConnection()
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // Customer account directory (strictly owner or admin)
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && isVerified() && isOwner(uid) &&
+        isValidUser(request.resource.data, uid) &&
+        request.resource.data.email == request.auth.token.email &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.lastLoginAt == request.time;
+      allow update: if isValidId(uid) && isVerified() && isOwner(uid) &&
+        isValidUser(request.resource.data, uid) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'photoURL', 'lastLoginAt']) &&
+        request.resource.data.lastLoginAt == request.time;
+      allow delete: if isAdmin();
+    }
+
+    // Lifetime access entitlements (ONLY admins can mutate)
+    match /entitlements/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && isAdmin() &&
+        isValidEntitlement(request.resource.data, uid) &&
+        request.resource.data.updatedAt == request.time;
+      allow update: if isValidId(uid) && isAdmin() &&
+        isValidEntitlement(request.resource.data, uid) &&
+        request.resource.data.updatedAt == request.time;
+      allow delete: if isAdmin();
+    }
+
+    // bKash / Nagad payment requests queue
+    match /paymentRequests/{reqId} {
+      allow get: if isValidId(reqId) && (isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(reqId) && isVerified() &&
+        isValidPaymentRequest(request.resource.data) &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.status == 'pending' &&
+        request.resource.data.adminNote == '' &&
+        request.resource.data.reviewedBy == '' &&
+        !('reviewedAt' in request.resource.data) &&
+        request.resource.data.createdAt == request.time;
+      allow update: if isValidId(reqId) && isAdmin() &&
+        isValidPaymentRequest(request.resource.data) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'adminNote', 'reviewedBy', 'reviewedAt']) &&
+        request.resource.data.reviewedAt == request.time;
+      allow delete: if isAdmin();
+    }
+
+    // Shareable 3D Love Gallery gifts (viewers open published gifts without login)
+    match /gifts/{slug} {
+      allow get: if isValidId(slug) && (
+        resource.data.isPublished == true ||
+        (isSignedIn() && resource.data.ownerId == request.auth.uid) ||
+        isAdmin()
+      );
+      allow list: if isAdmin() || (isSignedIn() && resource.data.ownerId == request.auth.uid);
+      allow create: if isValidId(slug) && isVerified() &&
+        isValidGift(request.resource.data) &&
+        request.resource.data.ownerId == request.auth.uid &&
+        (request.resource.data.isPublished == false || hasLifetimeAccess(request.auth.uid) || isAdmin()) &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time;
+      allow update: if isValidId(slug) && isVerified() &&
+        isValidGift(request.resource.data) &&
+        (isAdmin() || (
+          resource.data.ownerId == request.auth.uid &&
+          request.resource.data.ownerId == resource.data.ownerId &&
+          request.resource.data.createdAt == resource.data.createdAt &&
+          (request.resource.data.isPublished == false || hasLifetimeAccess(request.auth.uid))
+        )) &&
+        request.resource.data.updatedAt == request.time;
+      allow delete: if isValidId(slug) && (isAdmin() || (isSignedIn() && resource.data.ownerId == request.auth.uid));
+    }
+
+    // Public checkout settings (admin-only writes)
+    match /siteSettings/{docId} {
+      allow get: if docId == 'payment';
+      allow list: if isAdmin();
+      allow create, update: if docId == 'payment' && isAdmin() &&
+        isValidPaymentSettings(request.resource.data) &&
+        request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Admin directory
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isValidId(uid) && isAdmin() &&
+        request.resource.data.keys().hasOnly(['email', 'addedAt']) &&
+        request.resource.data.keys().hasAll(['email', 'addedAt']) &&
+        request.resource.data.email is string &&
+        request.resource.data.addedAt is timestamp;
+      allow delete: if isAdmin();
+    }
+
+    // Default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "আমাদের গল্প — 3D Love Gallery",
+  "description": "A romantic 3D art gallery walkthrough and interactive proposal experience with photo uploads, Bengali captions, and a password-protected admin studio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
