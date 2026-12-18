@@ -3,9 +3,9 @@ import { DEFAULT_SAMPLE_PHOTOS, MESSAGE_TEMPLATES } from './templates';
 
 const DEFAULT_FALLBACK_STATE: GalleryState = {
   title: 'আমাদের গল্প',
-  names: 'রাফি ও তানহা',
-  boyName: 'রাফি',
-  girlName: 'তানহা',
+  names: 'আরিফ ও মায়া',
+  boyName: 'আরিফ',
+  girlName: 'মায়া',
   proposer: 'boy',
   message: MESSAGE_TEMPLATES[0].message,
   question: MESSAGE_TEMPLATES[0].question,

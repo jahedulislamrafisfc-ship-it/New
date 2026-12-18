@@ -1,4 +1,16 @@
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  createUserWithEmailAndPassword,
+  getRedirectResult,
+  onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  updateProfile,
+  type User,
+} from 'firebase/auth';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import {
   auth,
@@ -7,8 +19,10 @@ import {
   ensureUserProfile,
   fetchMyEntitlement,
   fetchPaymentSettings,
+  formatAuthErrorBn,
   googleProvider,
   isFirebaseConfigured,
+  normalizeAuthIdentifier,
   testConnection,
 } from '../lib/firebase';
 import type { PaymentSettings, UserEntitlement } from '../types';
@@ -21,8 +35,17 @@ interface AuthContextValue {
   hasLifetimeAccess: boolean;
   paymentSettings: PaymentSettings;
   authError: string;
+  authNotice: string;
   signingIn: boolean;
   signInWithGoogle: () => Promise<User | null>;
+  signInWithCredentials: (identifier: string, password: string) => Promise<User | null>;
+  registerWithCredentials: (
+    displayName: string,
+    identifier: string,
+    password: string,
+  ) => Promise<User | null>;
+  sendResetEmail: (identifier: string) => Promise<boolean>;
+  sendVerification: () => Promise<boolean>;
   signOutUser: () => Promise<void>;
   refreshEntitlement: () => Promise<UserEntitlement | null>;
   refreshPaymentSettings: () => Promise<PaymentSettings>;
@@ -38,6 +61,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [entitlement, setEntitlement] = useState<UserEntitlement | null>(null);
   const [paymentSettings, setPaymentSettings] = useState<PaymentSettings>(DEFAULT_PAYMENT_SETTINGS);
   const [authError, setAuthError] = useState('');
+  const [authNotice, setAuthNotice] = useState('');
   const [signingIn, setSigningIn] = useState(false);
 
   const refreshPaymentSettings = useCallback(async () => {
@@ -68,6 +92,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     void testConnection();
     void refreshPaymentSettings();
+    void getRedirectResult(auth).catch((err) => {
+      setAuthError(formatAuthErrorBn(err));
+    });
 
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
@@ -110,26 +137,140 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     setSigningIn(true);
     setAuthError('');
+    setAuthNotice('');
     try {
       const res = await signInWithPopup(auth, googleProvider);
       return res.user;
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
-      if (code === 'auth/popup-closed-by-user') {
-        setAuthError('লগইন পপআপ বন্ধ করা হয়েছে। আবার চেষ্টা করুন।');
-      } else if (code === 'auth/popup-blocked') {
-        setAuthError('ব্রাউজার পপআপ ব্লক করেছে—পপআপ অনুমতি দিয়ে আবার চেষ্টা করুন।');
-      } else {
-        setAuthError('Google লগইন সম্পন্ন হয়নি। আবার চেষ্টা করুন।');
+      if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return null;
+        } catch (redirErr) {
+          setAuthError(formatAuthErrorBn(redirErr));
+          return null;
+        }
       }
+      setAuthError(formatAuthErrorBn(err));
       return null;
     } finally {
       setSigningIn(false);
     }
   }, []);
 
+  const signInWithCredentials = useCallback(
+    async (identifier: string, password: string): Promise<User | null> => {
+      if (!isFirebaseConfigured || !auth) {
+        setAuthError('Firebase কনফিগার করা হয়নি।');
+        return null;
+      }
+      const cleanId = identifier.trim();
+      if (cleanId.length < 3) {
+        setAuthError('সঠিক ইউজার আইডি বা ইমেইল লিখুন।');
+        return null;
+      }
+      if (password.length < 6) {
+        setAuthError('পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।');
+        return null;
+      }
+      setSigningIn(true);
+      setAuthError('');
+      setAuthNotice('');
+      try {
+        const { email } = normalizeAuthIdentifier(cleanId);
+        const res = await signInWithEmailAndPassword(auth, email, password);
+        return res.user;
+      } catch (err) {
+        setAuthError(formatAuthErrorBn(err));
+        return null;
+      } finally {
+        setSigningIn(false);
+      }
+    },
+    [],
+  );
+
+  const registerWithCredentials = useCallback(
+    async (displayName: string, identifier: string, password: string): Promise<User | null> => {
+      if (!isFirebaseConfigured || !auth) {
+        setAuthError('Firebase কনফিগার করা হয়নি।');
+        return null;
+      }
+      const cleanId = identifier.trim();
+      const { email, isRealEmail, displayLabel } = normalizeAuthIdentifier(cleanId);
+      if (!isRealEmail && displayLabel.length < 3) {
+        setAuthError('ইউজার আইডি কমপক্ষে ৩ অক্ষরের (ইংরেজি অক্ষর বা সংখ্যা) হতে হবে।');
+        return null;
+      }
+      if (password.length < 6) {
+        setAuthError('পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।');
+        return null;
+      }
+
+      setSigningIn(true);
+      setAuthError('');
+      setAuthNotice('');
+      try {
+        const res = await createUserWithEmailAndPassword(auth, email, password);
+        const finalName = displayName.trim() || displayLabel || 'ব্যবহারকারী';
+        await updateProfile(res.user, { displayName: finalName }).catch(() => undefined);
+        await ensureUserProfile({
+          uid: res.user.uid,
+          displayName: finalName,
+          email: res.user.email,
+          photoURL: res.user.photoURL,
+        }).catch(() => undefined);
+        if (isRealEmail) {
+          await sendEmailVerification(res.user).catch(() => undefined);
+        }
+        return res.user;
+      } catch (err) {
+        setAuthError(formatAuthErrorBn(err));
+        return null;
+      } finally {
+        setSigningIn(false);
+      }
+    },
+    [],
+  );
+
+  const sendResetEmail = useCallback(async (identifier: string): Promise<boolean> => {
+    if (!isFirebaseConfigured || !auth) return false;
+    const { email, isRealEmail } = normalizeAuthIdentifier(identifier);
+    if (!isRealEmail) {
+      setAuthError('পাসওয়ার্ড রিসেট করতে আসল ইমেইল ঠিকানা দিতে হবে।');
+      return false;
+    }
+    setAuthError('');
+    setAuthNotice('');
+    try {
+      await sendPasswordResetEmail(auth, email);
+      setAuthNotice('পাসওয়ার্ড রিসেট লিংক আপনার ইমেইলে পাঠানো হয়েছে।');
+      return true;
+    } catch (err) {
+      setAuthError(formatAuthErrorBn(err));
+      return false;
+    }
+  }, []);
+
+  const sendVerification = useCallback(async (): Promise<boolean> => {
+    if (!isFirebaseConfigured || !auth?.currentUser) return false;
+    setAuthError('');
+    setAuthNotice('');
+    try {
+      await sendEmailVerification(auth.currentUser);
+      setAuthNotice('ভেরিফিকেশন ইমেইল পাঠানো হয়েছে! ইনবক্স/স্প্যাম চেক করে লিংকে ক্লিক করুন।');
+      return true;
+    } catch (err) {
+      setAuthError(formatAuthErrorBn(err));
+      return false;
+    }
+  }, []);
+
   const signOutUser = useCallback(async () => {
     setAuthError('');
+    setAuthNotice('');
     if (isFirebaseConfigured && auth) {
       await signOut(auth);
     }
@@ -150,12 +291,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         hasLifetimeAccess,
         paymentSettings,
         authError,
+        authNotice,
         signingIn,
         signInWithGoogle,
+        signInWithCredentials,
+        registerWithCredentials,
+        sendResetEmail,
+        sendVerification,
         signOutUser,
         refreshEntitlement,
         refreshPaymentSettings,
-        clearAuthError: () => setAuthError(''),
+        clearAuthError: () => {
+          setAuthError('');
+          setAuthNotice('');
+        },
       }}
     >
       {children}

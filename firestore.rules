@@ -20,9 +20,9 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isVerified() && (
-        request.auth.token.email.lower() == 'jahedulislamitsc@gmail.com' ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (request.auth.token.email_verified == true && request.auth.token.email.lower() == 'jahedulislamitsc@gmail.com')
       );
     }
 
@@ -130,12 +130,12 @@ service cloud.firestore {
     match /users/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
       allow list: if isAdmin();
-      allow create: if isValidId(uid) && isVerified() && isOwner(uid) &&
+      allow create: if isValidId(uid) && isSignedIn() && isOwner(uid) &&
         isValidUser(request.resource.data, uid) &&
-        request.resource.data.email == request.auth.token.email &&
+        request.resource.data.email.lower() == request.auth.token.email.lower() &&
         request.resource.data.createdAt == request.time &&
         request.resource.data.lastLoginAt == request.time;
-      allow update: if isValidId(uid) && isVerified() && isOwner(uid) &&
+      allow update: if isValidId(uid) && isSignedIn() && isOwner(uid) &&
         isValidUser(request.resource.data, uid) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'photoURL', 'lastLoginAt']) &&
         request.resource.data.lastLoginAt == request.time;
@@ -159,7 +159,7 @@ service cloud.firestore {
     match /paymentRequests/{reqId} {
       allow get: if isValidId(reqId) && (isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid));
       allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
-      allow create: if isValidId(reqId) && isVerified() &&
+      allow create: if isValidId(reqId) && isSignedIn() &&
         isValidPaymentRequest(request.resource.data) &&
         request.resource.data.userId == request.auth.uid &&
         request.resource.data.status == 'pending' &&
@@ -183,13 +183,13 @@ service cloud.firestore {
         isAdmin()
       );
       allow list: if isAdmin() || (isSignedIn() && resource.data.ownerId == request.auth.uid);
-      allow create: if isValidId(slug) && isVerified() &&
+      allow create: if isValidId(slug) && isSignedIn() &&
         isValidGift(request.resource.data) &&
         request.resource.data.ownerId == request.auth.uid &&
         (request.resource.data.isPublished == false || hasLifetimeAccess(request.auth.uid) || isAdmin()) &&
         request.resource.data.createdAt == request.time &&
         request.resource.data.updatedAt == request.time;
-      allow update: if isValidId(slug) && isVerified() &&
+      allow update: if isValidId(slug) && isSignedIn() &&
         isValidGift(request.resource.data) &&
         (isAdmin() || (
           resource.data.ownerId == request.auth.uid &&

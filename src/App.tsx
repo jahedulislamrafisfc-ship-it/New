@@ -66,8 +66,8 @@ export default function App() {
 
   const [draft, setDraft] = useState<GiftDraft>({
     title: 'আমাদের গল্প',
-    boyName: 'রাফি',
-    girlName: 'তানহা',
+    boyName: 'আরিফ',
+    girlName: 'মায়া',
     proposer: 'boy',
     message: MESSAGE_TEMPLATES[0].message,
     question: MESSAGE_TEMPLATES[0].question,
@@ -138,8 +138,8 @@ export default function App() {
       setActiveGallery(cfg);
       setDraft({
         title: cfg.title || 'আমাদের গল্প',
-        boyName: cfg.boyName || 'রাফি',
-        girlName: cfg.girlName || 'তানহা',
+        boyName: cfg.boyName || 'আরিফ',
+        girlName: cfg.girlName || 'মায়া',
         proposer: cfg.proposer || 'boy',
         message: cfg.message || MESSAGE_TEMPLATES[0].message,
         question: cfg.question || MESSAGE_TEMPLATES[0].question,

@@ -46,8 +46,8 @@ export function AdminPanel({ initialState, onStateChange, onPreview }: AdminPane
   // Editable draft fields
   const [title, setTitle] = useState(initialState.title);
   const [names, setNames] = useState(initialState.names);
-  const [boyName, setBoyName] = useState(initialState.boyName || 'রাফি');
-  const [girlName, setGirlName] = useState(initialState.girlName || 'তানহা');
+  const [boyName, setBoyName] = useState(initialState.boyName || 'আরিফ');
+  const [girlName, setGirlName] = useState(initialState.girlName || 'মায়া');
   const [proposer, setProposer] = useState<'boy' | 'girl'>(initialState.proposer || 'boy');
   const [message, setMessage] = useState(initialState.message || '');
   const [question, setQuestion] = useState(initialState.question);
@@ -456,7 +456,7 @@ export function AdminPanel({ initialState, onStateChange, onPreview }: AdminPane
                       maxLength={40}
                       value={boyName}
                       onChange={(e) => setBoyName(e.target.value)}
-                      placeholder="রাফি"
+                      placeholder="আরিফ"
                       className="w-full rounded-xl border border-[#e3c6d0] bg-[#fffafb] px-3 py-2 text-sm text-[#341926] outline-none focus:border-[#c93b69]"
                     />
                   </div>
@@ -470,7 +470,7 @@ export function AdminPanel({ initialState, onStateChange, onPreview }: AdminPane
                       maxLength={40}
                       value={girlName}
                       onChange={(e) => setGirlName(e.target.value)}
-                      placeholder="তানহা"
+                      placeholder="মায়া"
                       className="w-full rounded-xl border border-[#e3c6d0] bg-[#fffafb] px-3 py-2 text-sm text-[#341926] outline-none focus:border-[#c93b69]"
                     />
                   </div>
@@ -519,7 +519,7 @@ export function AdminPanel({ initialState, onStateChange, onPreview }: AdminPane
                     maxLength={200}
                     value={names}
                     onChange={(e) => setNames(e.target.value)}
-                    placeholder="রাফি ও তানহা"
+                    placeholder="আরিফ ও মায়া"
                     className="w-full rounded-xl border border-[#e3c6d0] bg-[#fffafb] px-3.5 py-2.5 text-base text-[#341926] outline-none transition-colors focus:border-[#c93b69]"
                   />
                 </div>

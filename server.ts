@@ -76,9 +76,9 @@ const DEFAULT_PHOTOS: StoredPhoto[] = [
 
 const DEFAULT_STATE: StoredState = {
   title: 'আমাদের গল্প',
-  names: 'রাফি ও তানহা',
-  boyName: 'রাফি',
-  girlName: 'তানহা',
+  names: 'আরিফ ও মায়া',
+  boyName: 'আরিফ',
+  girlName: 'মায়া',
   proposer: 'boy',
   message:
     'তোমার সাথে কাটানো প্রতিটি মুহূর্ত আমার জীবনের সবচেয়ে সুন্দর অধ্যায়। আজ শুধু একটা কথাই বলতে চাই—তুমি কি আমার হাত ধরে সারাজীবন হাঁটবে?',

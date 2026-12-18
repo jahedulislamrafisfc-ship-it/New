@@ -164,14 +164,60 @@ export function generateGiftSlug(): string {
   return out;
 }
 
+export function normalizeAuthIdentifier(raw: string): {
+  email: string;
+  isRealEmail: boolean;
+  displayLabel: string;
+} {
+  const clean = raw.trim().toLowerCase();
+  if (clean.includes('@')) {
+    return { email: clean, isRealEmail: true, displayLabel: clean };
+  }
+  const safeId = clean.replace(/[^a-z0-9._-]/g, '');
+  return {
+    email: `${safeId}@amader-golpo.app`,
+    isRealEmail: false,
+    displayLabel: safeId,
+  };
+}
+
+export function formatAuthErrorBn(err: unknown): string {
+  const code = (err as { code?: string })?.code || '';
+  switch (code) {
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'ইউজার আইডি/ইমেইল অথবা পাসওয়ার্ড ভুল হয়েছে।';
+    case 'auth/email-already-in-use':
+      return 'এই ইউজার আইডি বা ইমেইল দিয়ে আগেই অ্যাকাউন্ট খোলা হয়েছে। লগইন ট্যাবে চেষ্টা করুন।';
+    case 'auth/weak-password':
+      return 'পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।';
+    case 'auth/invalid-email':
+      return 'সঠিক ইউজার আইডি (ইংরেজি অক্ষর/সংখ্যা) অথবা ইমেইল লিখুন।';
+    case 'auth/operation-not-allowed':
+      return 'Firebase Console → Authentication → Sign-in method থেকে Email/Password (অথবা Google) চালু করা হয়নি।';
+    case 'auth/unauthorized-domain':
+      return `এই ডোমেইনটি (${typeof window !== 'undefined' ? window.location.hostname : ''}) Firebase Authorised domains-এ যোগ করা হয়নি।`;
+    case 'auth/popup-closed-by-user':
+      return 'লগইন পপআপ বন্ধ করা হয়েছে।';
+    case 'auth/popup-blocked':
+      return 'ব্রাউজার পপআপ ব্লক করেছে—ইউজার আইডি ও পাসওয়ার্ড দিয়ে লগইন করুন অথবা পপআপ অনুমতি দিন।';
+    case 'auth/too-many-requests':
+      return 'অনেকবার ভুল চেষ্টা হয়েছে—কয়েক মিনিট পর আবার চেষ্টা করুন।';
+    case 'auth/network-request-failed':
+      return 'ইন্টারনেট সংযোগে সমস্যা হয়েছে—আবার চেষ্টা করুন।';
+    default:
+      return code ? `লগইন সম্পন্ন হয়নি (${code})।` : 'লগইন সম্পন্ন হয়নি। আবার চেষ্টা করুন।';
+  }
+}
+
 export async function checkIsAdminUser(uid: string, email: string | null, emailVerified: boolean): Promise<boolean> {
-  if (!emailVerified) return false;
-  if (email && email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+  if (emailVerified && email && email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
     return true;
   }
-  const path = `admins/${uid}`;
+  if (!safeDb) return false;
   try {
-    const snap = await getDoc(doc(db, 'admins', uid));
+    const snap = await getDoc(doc(safeDb, 'admins', uid));
     return snap.exists();
   } catch {
     return false;

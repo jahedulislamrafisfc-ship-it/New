@@ -5,6 +5,8 @@ import {
   Copy,
   CreditCard,
   ExternalLink,
+  Eye,
+  EyeOff,
   Gift,
   Lock,
   LogOut,
@@ -62,11 +64,22 @@ export function AccountModal({
     paymentSettings,
     signingIn,
     authError,
+    authNotice,
     signInWithGoogle,
+    signInWithCredentials,
+    registerWithCredentials,
+    sendResetEmail,
     signOutUser,
     refreshEntitlement,
     refreshPaymentSettings,
+    clearAuthError,
   } = useAuth();
+
+  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
+  const [authName, setAuthName] = useState('');
+  const [authIdentifier, setAuthIdentifier] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [showPass, setShowPass] = useState(false);
 
   const [tab, setTab] = useState<'access' | 'gifts'>(initialTab);
   const [method, setMethod] = useState<PaymentMethod>('bkash');
@@ -226,32 +239,163 @@ export function AccountModal({
           )}
 
           {!user ? (
-            <div className="py-6 text-center">
-              <div className="mx-auto mb-3 inline-flex h-14 w-14 items-center justify-center rounded-full bg-[#fdeaf0] text-[#cf4370]">
-                <ShieldCheck className="h-7 w-7" />
+            <div className="py-2">
+              <div className="text-center">
+                <div className="mx-auto mb-2 inline-flex h-12 w-12 items-center justify-center rounded-full bg-[#fdeaf0] text-[#cf4370]">
+                  <ShieldCheck className="h-6 w-6" />
+                </div>
+                <h3
+                  className="text-xl text-[#2c1621]"
+                  style={{ fontFamily: 'var(--font-bangla-serif)' }}
+                >
+                  ইউজার আইডি বা ইমেইল দিয়ে {authMode === 'login' ? 'লগইন করো' : 'নতুন অ্যাকাউন্ট খোলো'}
+                </h3>
+                <p className="mx-auto mt-1 max-w-sm text-xs leading-relaxed text-[#6f4c5c]">
+                  গিফট সেভ ও ৳{toBengaliDigits(paymentSettings.priceBdt)} লাইফটাইম শেয়ার অ্যাক্সেসের জন্য অ্যাকাউন্ট করুন। ভিউয়ারদের কোনো লগইন লাগবে না।
+                </p>
               </div>
-              <h3
-                className="text-2xl text-[#2c1621]"
-                style={{ fontFamily: 'var(--font-bangla-serif)' }}
+
+              <div className="mt-4 grid grid-cols-2 rounded-full border border-[#ead4dc] bg-white p-1 text-sm font-semibold">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode('login');
+                    clearAuthError();
+                  }}
+                  className={`cursor-pointer rounded-full py-2 transition-colors ${
+                    authMode === 'login' ? 'bg-[#cf4370] text-white' : 'text-[#5a3b49]'
+                  }`}
+                >
+                  লগইন
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode('signup');
+                    clearAuthError();
+                  }}
+                  className={`cursor-pointer rounded-full py-2 transition-colors ${
+                    authMode === 'signup' ? 'bg-[#cf4370] text-white' : 'text-[#5a3b49]'
+                  }`}
+                >
+                  নতুন অ্যাকাউন্ট
+                </button>
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (authMode === 'login') {
+                    void signInWithCredentials(authIdentifier, authPassword);
+                  } else {
+                    void registerWithCredentials(authName, authIdentifier, authPassword);
+                  }
+                }}
+                className="mt-4 space-y-3 rounded-2xl border border-[#ebd2db] bg-white p-4"
               >
-                একবার লগইন করে সারাজীবন ব্যবহার করো
-              </h3>
-              <p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-[#6f4c5c]">
-                গিফট সেভ রাখতে এবং ৳{toBengaliDigits(paymentSettings.priceBdt)} দিয়ে লাইফটাইম শেয়ার লিংক চালু করতে আপনার Google অ্যাকাউন্ট দিয়ে সাইন ইন করুন। ভিউয়াররা কোনো লগইন ছাড়াই আপনার লিংক খুলতে পারবে।
-              </p>
+                {authMode === 'signup' && (
+                  <div>
+                    <label htmlFor="u-name" className="mb-1 block text-xs font-semibold text-[#5a3b49]">
+                      আপনার নাম
+                    </label>
+                    <input
+                      id="u-name"
+                      type="text"
+                      maxLength={80}
+                      value={authName}
+                      onChange={(e) => setAuthName(e.target.value)}
+                      placeholder="যেমন: আরিফ হাসান"
+                      className="w-full rounded-xl border border-[#e3c8d2] bg-[#fffafb] px-3.5 py-2.5 text-sm text-[#2c1621] outline-none focus:border-[#cf4370]"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label htmlFor="u-id" className="mb-1 block text-xs font-semibold text-[#5a3b49]">
+                    ইউজার আইডি অথবা ইমেইল
+                  </label>
+                  <input
+                    id="u-id"
+                    type="text"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    value={authIdentifier}
+                    onChange={(e) => setAuthIdentifier(e.target.value)}
+                    placeholder="যেমন: arif2026 অথবা example@gmail.com"
+                    className="w-full rounded-xl border border-[#e3c8d2] bg-[#fffafb] px-3.5 py-2.5 text-sm text-[#2c1621] outline-none focus:border-[#cf4370]"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="u-pass" className="mb-1 block text-xs font-semibold text-[#5a3b49]">
+                    পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="u-pass"
+                      type={showPass ? 'text' : 'password'}
+                      value={authPassword}
+                      onChange={(e) => setAuthPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="w-full rounded-xl border border-[#e3c8d2] bg-[#fffafb] px-3.5 py-2.5 pr-10 text-sm text-[#2c1621] outline-none focus:border-[#cf4370]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPass((v) => !v)}
+                      aria-label={showPass ? 'পাসওয়ার্ড লুকান' : 'পাসওয়ার্ড দেখুন'}
+                      className="absolute right-2.5 top-2.5 cursor-pointer text-[#7f5968] hover:text-[#2c1621]"
+                    >
+                      {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={signingIn}
+                  className="inline-flex min-h-[46px] w-full cursor-pointer items-center justify-center rounded-full bg-[#cf4370] px-6 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#be3662] disabled:opacity-60"
+                >
+                  {signingIn
+                    ? 'অপেক্ষা করুন…'
+                    : authMode === 'login'
+                      ? 'লগইন করুন'
+                      : 'অ্যাকাউন্ট তৈরি করুন'}
+                </button>
+
+                {authMode === 'login' && (
+                  <button
+                    type="button"
+                    onClick={() => void sendResetEmail(authIdentifier)}
+                    className="w-full cursor-pointer text-center text-xs font-medium text-[#7f5968] hover:text-[#cf4370]"
+                  >
+                    পাসওয়ার্ড ভুলে গেছেন? (ইমেইল দিয়ে রিসেট)
+                  </button>
+                )}
+              </form>
+
+              <div className="my-3 flex items-center gap-3 text-[11px] text-[#8a6877]">
+                <span className="h-px flex-1 bg-[#e9d1da]" />
+                <span>অথবা</span>
+                <span className="h-px flex-1 bg-[#e9d1da]" />
+              </div>
 
               <button
                 type="button"
                 disabled={signingIn}
                 onClick={() => void signInWithGoogle()}
-                className="mt-6 inline-flex min-h-[50px] cursor-pointer items-center justify-center gap-3 rounded-full bg-[#cf4370] px-7 py-3 text-base font-bold text-white shadow-[0_12px_28px_rgba(207,67,112,0.3)] transition-colors hover:bg-[#be3662] disabled:opacity-60"
+                className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-full border border-[#e3c8d2] bg-white px-5 py-2.5 text-sm font-semibold text-[#2c1621] transition-colors hover:bg-[#fff0f4] disabled:opacity-60"
               >
-                <span>{signingIn ? 'লগইন হচ্ছে…' : 'Google দিয়ে চালিয়ে যাও'}</span>
+                <span>Google দিয়ে লগইন</span>
               </button>
 
               {authError && (
-                <p className="mt-3 text-sm font-medium text-[#b42318]" role="alert">
+                <p className="mt-3 rounded-xl bg-[#fff0f0] px-3 py-2 text-center text-xs font-medium text-[#b42318]" role="alert">
                   {authError}
+                </p>
+              )}
+              {authNotice && (
+                <p className="mt-3 rounded-xl bg-[#eefbf3] px-3 py-2 text-center text-xs font-medium text-[#166534]">
+                  {authNotice}
                 </p>
               )}
             </div>

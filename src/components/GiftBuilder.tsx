@@ -430,7 +430,7 @@ export function GiftBuilder({
                     maxLength={40}
                     value={draft.boyName}
                     onChange={(e) => updateDraft({ boyName: e.target.value })}
-                    placeholder="যেমন: রাফি"
+                    placeholder="যেমন: আরিফ"
                     className="w-full rounded-2xl border-2 border-[#ebd4dc] bg-white px-4 py-3 text-lg text-[#2c1621] outline-none transition-colors focus:border-[#cf4370]"
                   />
                 </div>
@@ -445,7 +445,7 @@ export function GiftBuilder({
                     maxLength={40}
                     value={draft.girlName}
                     onChange={(e) => updateDraft({ girlName: e.target.value })}
-                    placeholder="যেমন: তানহা"
+                    placeholder="যেমন: মায়া"
                     className="w-full rounded-2xl border-2 border-[#ebd4dc] bg-white px-4 py-3 text-lg text-[#2c1621] outline-none transition-colors focus:border-[#cf4370]"
                   />
                 </div>

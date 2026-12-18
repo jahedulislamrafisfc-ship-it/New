@@ -1,7 +1,10 @@
 import {
   Check,
+  Copy,
   CreditCard,
   ExternalLink,
+  Eye,
+  EyeOff,
   Gift,
   LayoutDashboard,
   LogOut,
@@ -72,10 +75,21 @@ export function AdminDashboard({ onExitToSite }: AdminDashboardProps) {
     isAdmin,
     signingIn,
     authError,
+    authNotice,
     signInWithGoogle,
+    signInWithCredentials,
+    registerWithCredentials,
+    sendVerification,
     signOutUser,
     refreshPaymentSettings,
+    clearAuthError,
   } = useAuth();
+
+  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
+  const [adminIdInput, setAdminIdInput] = useState('');
+  const [adminPassInput, setAdminPassInput] = useState('');
+  const [showAdminPass, setShowAdminPass] = useState(false);
+  const [copiedUid, setCopiedUid] = useState(false);
 
   const [tab, setTab] = useState<AdminTab>('overview');
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -331,27 +345,129 @@ export function AdminDashboard({ onExitToSite }: AdminDashboardProps) {
   if (!user) {
     return (
       <div className="flex h-full w-full items-center justify-center bg-[#0F172A] p-5 text-slate-100">
-        <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-8 shadow-2xl">
-          <div className="mb-4 inline-flex h-12 w-12 items-center justify-center rounded-xl border border-slate-700 bg-slate-800 text-rose-400">
-            <ShieldCheck className="h-6 w-6" />
+        <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-7 shadow-2xl">
+          <div className="mb-3 inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700 bg-slate-800 text-rose-400">
+            <ShieldCheck className="h-5 w-5" />
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">অ্যাডমিন কন্ট্রোল প্যানেল</h1>
-          <p className="mt-2 text-sm leading-relaxed text-slate-400">
-            এই প্যানেলটি মূল ওয়েবসাইট থেকে সম্পূর্ণ আলাদা। শুধুমাত্র অনুমোদিত অ্যাডমিন Google অ্যাকাউন্ট দিয়ে লগইন করুন।
+          <h1 className="text-xl font-bold tracking-tight text-white">অ্যাডমিন কন্ট্রোল প্যানেল</h1>
+          <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
+            ইউজার আইডি/ইমেইল ও পাসওয়ার্ড অথবা Google অ্যাকাউন্ট দিয়ে আলাদা অ্যাডমিন প্যানেলে লগইন করুন।
           </p>
+
+          <div className="mt-4 grid grid-cols-2 rounded-lg border border-slate-700 bg-slate-800 p-1 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode('login');
+                clearAuthError();
+              }}
+              className={`cursor-pointer rounded-md py-2 transition-colors ${
+                authMode === 'login' ? 'bg-slate-950 text-white' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              অ্যাডমিন লগইন
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode('signup');
+                clearAuthError();
+              }}
+              className={`cursor-pointer rounded-md py-2 transition-colors ${
+                authMode === 'signup' ? 'bg-slate-950 text-white' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              নতুন আইডি তৈরি
+            </button>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (authMode === 'login') {
+                void signInWithCredentials(adminIdInput, adminPassInput);
+              } else {
+                void registerWithCredentials('Admin', adminIdInput, adminPassInput);
+              }
+            }}
+            className="mt-4 space-y-3"
+          >
+            <div>
+              <label htmlFor="adm-id" className="mb-1 block text-xs font-medium text-slate-300">
+                ইউজার আইডি বা ইমেইল
+              </label>
+              <input
+                id="adm-id"
+                type="text"
+                autoCapitalize="none"
+                autoCorrect="off"
+                value={adminIdInput}
+                onChange={(e) => setAdminIdInput(e.target.value)}
+                placeholder="jahedulislamitsc@gmail.com বা admin1"
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 outline-none focus:border-rose-500"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="adm-pass" className="mb-1 block text-xs font-medium text-slate-300">
+                পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)
+              </label>
+              <div className="relative">
+                <input
+                  id="adm-pass"
+                  type={showAdminPass ? 'text' : 'password'}
+                  value={adminPassInput}
+                  onChange={(e) => setAdminPassInput(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 pr-10 text-sm text-white placeholder-slate-500 outline-none focus:border-rose-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowAdminPass((v) => !v)}
+                  className="absolute right-2.5 top-2.5 cursor-pointer text-slate-400 hover:text-slate-200"
+                  aria-label="পাসওয়ার্ড দেখুন"
+                >
+                  {showAdminPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={signingIn}
+              className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center rounded-lg bg-rose-600 px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-rose-500 disabled:opacity-60"
+            >
+              {signingIn
+                ? 'অপেক্ষা করুন…'
+                : authMode === 'login'
+                  ? 'লগইন করুন'
+                  : 'নতুন আইডি তৈরি করুন'}
+            </button>
+          </form>
+
+          <div className="my-4 flex items-center gap-3 text-[11px] text-slate-500">
+            <span className="h-px flex-1 bg-slate-800" />
+            <span>অথবা</span>
+            <span className="h-px flex-1 bg-slate-800" />
+          </div>
 
           <button
             type="button"
             disabled={signingIn}
             onClick={() => void signInWithGoogle()}
-            className="mt-6 inline-flex min-h-[48px] w-full cursor-pointer items-center justify-center rounded-xl bg-white px-5 py-3 text-sm font-bold text-slate-900 transition-colors hover:bg-slate-100 disabled:opacity-60"
+            className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center rounded-lg bg-white px-5 py-2.5 text-sm font-bold text-slate-900 transition-colors hover:bg-slate-100 disabled:opacity-60"
           >
             {signingIn ? 'লগইন হচ্ছে…' : 'অ্যাডমিন Google অ্যাকাউন্টে লগইন'}
           </button>
 
           {authError && (
-            <p className="mt-3 text-xs font-medium text-rose-400" role="alert">
+            <p className="mt-3 rounded-lg bg-red-950/60 px-3 py-2 text-xs font-medium text-rose-300" role="alert">
               {authError}
+            </p>
+          )}
+          {authNotice && (
+            <p className="mt-3 rounded-lg bg-emerald-950/60 px-3 py-2 text-xs font-medium text-emerald-300">
+              {authNotice}
             </p>
           )}
 
@@ -369,6 +485,9 @@ export function AdminDashboard({ onExitToSite }: AdminDashboardProps) {
 
   // Signed in with non-admin account
   if (!isAdmin) {
+    const isBootEmailUnverified =
+      user.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase() && !user.emailVerified;
+
     return (
       <div className="flex h-full w-full items-center justify-center bg-[#0F172A] p-5 text-slate-100">
         <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-8 text-center">
@@ -377,11 +496,49 @@ export function AdminDashboard({ onExitToSite }: AdminDashboardProps) {
           </div>
           <h1 className="text-xl font-bold text-white">অনুমোদিত অ্যাডমিন অ্যাকাউন্ট নয়</h1>
           <p className="mt-2 text-sm leading-relaxed text-slate-400">
-            বর্তমানে আপনি <span className="font-mono text-slate-200">{user.email}</span> দিয়ে লগইন আছেন। এই অ্যাকাউন্টে অ্যাডমিন অ্যাক্সেস নেই।
+            বর্তমানে আপনি <span className="font-mono text-slate-200">{user.email}</span> দিয়ে লগইন আছেন।
           </p>
-          <p className="mt-2 text-xs text-slate-500">
-            অনুমোদিত প্রাথমিক অ্যাডমিন: <span className="font-mono">{BOOTSTRAPPED_ADMIN_EMAIL}</span>
-          </p>
+
+          {isBootEmailUnverified ? (
+            <div className="mt-4 rounded-xl border border-amber-800/60 bg-amber-950/40 p-3.5 text-xs text-amber-200">
+              <p>ইমেইলটি ভেরিফাই করা হলেই অ্যাডমিন প্যানেল চালু হয়ে যাবে।</p>
+              <button
+                type="button"
+                onClick={() => void sendVerification()}
+                className="mt-2.5 cursor-pointer rounded-lg bg-amber-500 px-4 py-1.5 font-bold text-slate-950 hover:bg-amber-400"
+              >
+                ভেরিফিকেশন ইমেইল পাঠাও
+              </button>
+            </div>
+          ) : (
+            <div className="mt-4 rounded-xl border border-slate-700 bg-slate-950 p-3.5 text-left text-xs text-slate-400">
+              <p className="mb-1.5 text-slate-300">
+                নতুন অ্যাডমিন আইডি চালু করতে Firebase Firestore-এর <code className="text-rose-300">admins</code> কালেকশনে নিচের UID যোগ করুন:
+              </p>
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-2 font-mono text-[11px] text-white">
+                <span className="truncate">{user.uid}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(user.uid);
+                    setCopiedUid(true);
+                    setTimeout(() => setCopiedUid(false), 1800);
+                  }}
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded bg-slate-800 px-2 py-1 text-[11px] text-slate-200"
+                >
+                  {copiedUid ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                  {copiedUid ? 'কপি' : 'Copy'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {authNotice && (
+            <p className="mt-3 text-xs text-emerald-300">{authNotice}</p>
+          )}
+          {authError && (
+            <p className="mt-3 text-xs text-rose-300">{authError}</p>
+          )}
 
           <div className="mt-6 flex flex-col gap-2.5">
             <button
