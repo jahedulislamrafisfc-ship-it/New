@@ -16,7 +16,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import type { GalleryPhoto, GalleryState } from '../types';
 import { uploadGiftPhoto } from '../lib/api';
-import { saveGiftToFirestore } from '../lib/firebase';
+import { PUBLIC_SITE_URL, saveGiftToFirestore } from '../lib/firebase';
 import { DEFAULT_SAMPLE_PHOTOS, MESSAGE_TEMPLATES, QUESTION_PRESETS } from '../lib/templates';
 import { useAuth } from './AuthProvider';
 
@@ -198,7 +198,7 @@ export function GiftBuilder({
         return;
       }
 
-      const fullUrl = `${window.location.origin}/?gift=${saved.slug}`;
+      const fullUrl = `${PUBLIC_SITE_URL}/?gift=${saved.slug}`;
       const giftState: GalleryState = {
         slug: saved.slug,
         title: saved.title,

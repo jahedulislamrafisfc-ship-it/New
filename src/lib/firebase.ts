@@ -18,7 +18,6 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
 import type {
   GalleryPhoto,
   PaymentMethod,
@@ -29,6 +28,19 @@ import type {
   UserProfile,
 } from '../types';
 
+const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env || {};
+
+const firebaseConfig = {
+  apiKey: env.VITE_FIREBASE_API_KEY || '',
+  authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || '',
+  projectId: env.VITE_FIREBASE_PROJECT_ID || '',
+  storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || '',
+  messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID || '',
+  appId: env.VITE_FIREBASE_APP_ID || '',
+  firestoreDatabaseId: env.VITE_FIREBASE_DATABASE_ID || '(default)',
+};
+
+export const PUBLIC_SITE_URL = 'https://amader-golpo-bd.netlify.app';
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'jahedulislamitsc@gmail.com';
 
 export const DEFAULT_PAYMENT_SETTINGS: PaymentSettings = {

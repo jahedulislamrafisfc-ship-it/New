@@ -237,6 +237,10 @@ export function StoryShareModal({
     ctx.font = '700 34px "Hind Siliguri", sans-serif';
     ctx.fillText('আমাদের মনের জাদুঘর  💍', w / 2, pillY + pillH / 2 + 2);
 
+    ctx.fillStyle = 'rgba(255, 224, 236, 0.78)';
+    ctx.font = '500 26px "Hind Siliguri", sans-serif';
+    ctx.fillText('amader-golpo-bd.netlify.app', w / 2, h - 98);
+
     setDataUrl(canvas.toDataURL('image/jpeg', 0.92));
     setBusy(false);
   }, [featuredPhoto, question, receiverName, senderName, title, withPhoto, yesMessage]);
@@ -267,7 +271,7 @@ export function StoryShareModal({
             await navigator.share({
               files: [file],
               title: title || 'আমাদের গল্প',
-              text: `${receiverName} ও ${senderName}-এর ভালোবাসার গল্প ❤️`,
+              text: `${receiverName} ও ${senderName}-এর ভালোবাসার গল্প ❤️ — https://amader-golpo-bd.netlify.app/`,
             });
             return;
           } catch {

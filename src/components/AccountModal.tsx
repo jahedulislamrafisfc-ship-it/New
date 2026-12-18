@@ -18,6 +18,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   fetchMyGifts,
   fetchMyPaymentRequests,
+  PUBLIC_SITE_URL,
   publishMyGift,
   submitPaymentRequest,
   toDateFromUnknown,
@@ -529,7 +530,7 @@ export function AccountModal({
                     </div>
                   ) : (
                     gifts.map((g) => {
-                      const shareUrl = `${window.location.origin}/?gift=${g.slug}`;
+                      const shareUrl = `${PUBLIC_SITE_URL}/?gift=${g.slug}`;
                       return (
                         <div key={g.slug} className="rounded-2xl border border-[#ebd2db] bg-white p-4">
                           <div className="flex items-start justify-between gap-3">

@@ -4,8 +4,31 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
+function loadLocalFirebaseDefines(): Record<string, string> {
+  const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
+  let local: Record<string, string> = {};
+  if (fs.existsSync(cfgPath)) {
+    try {
+      local = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as Record<string, string>;
+    } catch {
+      local = {};
+    }
+  }
+  const pick = (envKey: string, jsonKey: string) => process.env[envKey] || local[jsonKey] || '';
+  return {
+    'import.meta.env.VITE_FIREBASE_API_KEY': JSON.stringify(pick('VITE_FIREBASE_API_KEY', 'apiKey')),
+    'import.meta.env.VITE_FIREBASE_AUTH_DOMAIN': JSON.stringify(pick('VITE_FIREBASE_AUTH_DOMAIN', 'authDomain')),
+    'import.meta.env.VITE_FIREBASE_PROJECT_ID': JSON.stringify(pick('VITE_FIREBASE_PROJECT_ID', 'projectId')),
+    'import.meta.env.VITE_FIREBASE_STORAGE_BUCKET': JSON.stringify(pick('VITE_FIREBASE_STORAGE_BUCKET', 'storageBucket')),
+    'import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID': JSON.stringify(pick('VITE_FIREBASE_MESSAGING_SENDER_ID', 'messagingSenderId')),
+    'import.meta.env.VITE_FIREBASE_APP_ID': JSON.stringify(pick('VITE_FIREBASE_APP_ID', 'appId')),
+    'import.meta.env.VITE_FIREBASE_DATABASE_ID': JSON.stringify(pick('VITE_FIREBASE_DATABASE_ID', 'firestoreDatabaseId')),
+  };
+}
+
 export default defineConfig(() => {
   return {
+    define: loadLocalFirebaseDefines(),
     plugins: [
       react(),
       tailwindcss(),
