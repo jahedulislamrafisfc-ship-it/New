@@ -2,9 +2,10 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, loadEnv} from 'vite';
 
-function loadLocalFirebaseDefines(): Record<string, string> {
+function loadLocalFirebaseDefines(mode: string): Record<string, string> {
+  const loaded = loadEnv(mode, process.cwd(), '');
   const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
   let local: Record<string, string> = {};
   if (fs.existsSync(cfgPath)) {
@@ -14,7 +15,8 @@ function loadLocalFirebaseDefines(): Record<string, string> {
       local = {};
     }
   }
-  const pick = (envKey: string, jsonKey: string) => process.env[envKey] || local[jsonKey] || '';
+  const pick = (envKey: string, jsonKey: string) =>
+    (process.env[envKey] || loaded[envKey] || local[jsonKey] || '').trim();
   return {
     'import.meta.env.VITE_FIREBASE_API_KEY': JSON.stringify(pick('VITE_FIREBASE_API_KEY', 'apiKey')),
     'import.meta.env.VITE_FIREBASE_AUTH_DOMAIN': JSON.stringify(pick('VITE_FIREBASE_AUTH_DOMAIN', 'authDomain')),
@@ -26,9 +28,9 @@ function loadLocalFirebaseDefines(): Record<string, string> {
   };
 }
 
-export default defineConfig(() => {
+export default defineConfig(({mode}) => {
   return {
-    define: loadLocalFirebaseDefines(),
+    define: loadLocalFirebaseDefines(mode),
     plugins: [
       react(),
       tailwindcss(),

@@ -1,5 +1,5 @@
-import { getApps, initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { getApps, initializeApp, type FirebaseApp } from 'firebase/app';
+import { getAuth, GoogleAuthProvider, type Auth } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -17,6 +17,7 @@ import {
   updateDoc,
   where,
   writeBatch,
+  type Firestore,
 } from 'firebase/firestore';
 import type {
   GalleryPhoto,
@@ -31,13 +32,13 @@ import type {
 const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env || {};
 
 const firebaseConfig = {
-  apiKey: env.VITE_FIREBASE_API_KEY || '',
-  authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || '',
-  projectId: env.VITE_FIREBASE_PROJECT_ID || '',
-  storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || '',
-  messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID || '',
-  appId: env.VITE_FIREBASE_APP_ID || '',
-  firestoreDatabaseId: env.VITE_FIREBASE_DATABASE_ID || '(default)',
+  apiKey: (env.VITE_FIREBASE_API_KEY || '').trim(),
+  authDomain: (env.VITE_FIREBASE_AUTH_DOMAIN || '').trim(),
+  projectId: (env.VITE_FIREBASE_PROJECT_ID || '').trim(),
+  storageBucket: (env.VITE_FIREBASE_STORAGE_BUCKET || '').trim(),
+  messagingSenderId: (env.VITE_FIREBASE_MESSAGING_SENDER_ID || '').trim(),
+  appId: (env.VITE_FIREBASE_APP_ID || '').trim(),
+  firestoreDatabaseId: (env.VITE_FIREBASE_DATABASE_ID || '').trim() || '(default)',
 };
 
 export const PUBLIC_SITE_URL = 'https://amader-golpo-bd.netlify.app';
@@ -52,13 +53,34 @@ export const DEFAULT_PAYMENT_SETTINGS: PaymentSettings = {
     'উপরের বিকাশ অথবা নগদ নম্বরে ৳১৯৯ Send Money করুন। এরপর যে নম্বর থেকে পাঠিয়েছেন এবং Transaction ID (TrxID) নিচে লিখে সাবমিট করুন। অ্যাডমিন যাচাই করলেই আপনার সারাজীবনের শেয়ার অ্যাক্সেস চালু হয়ে যাবে।',
 };
 
-const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
-export const auth = getAuth(app);
+let safeApp: FirebaseApp | null = null;
+let safeAuth: Auth | null = null;
+let safeDb: Firestore | null = null;
+let initError = '';
+
+if (firebaseConfig.apiKey && firebaseConfig.projectId) {
+  try {
+    safeApp = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
+    safeAuth = getAuth(safeApp);
+    // Always pass explicit firestoreDatabaseId for AI Studio provisioned databases
+    safeDb = getFirestore(safeApp, firebaseConfig.firestoreDatabaseId);
+  } catch (err) {
+    initError = err instanceof Error ? err.message : 'Firebase initialize failed';
+    console.error('Firebase initialization failed:', initError);
+    safeAuth = null;
+    safeDb = null;
+  }
+} else {
+  initError = 'Missing VITE_FIREBASE_API_KEY or VITE_FIREBASE_PROJECT_ID';
+  console.warn('Firebase not configured:', initError);
+}
+
+export const isFirebaseConfigured = Boolean(safeAuth && safeDb);
+export const firebaseInitError = initError;
+export const auth = safeAuth as Auth;
+export const db = safeDb as Firestore;
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
-
-// Always pass explicit firestoreDatabaseId for AI Studio provisioned databases
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 
 export enum OperationType {
   CREATE = 'create',
@@ -92,11 +114,11 @@ export function handleFirestoreError(
     operationType,
     path,
     authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
+      userId: safeAuth?.currentUser?.uid,
+      email: safeAuth?.currentUser?.email,
+      emailVerified: safeAuth?.currentUser?.emailVerified,
+      isAnonymous: safeAuth?.currentUser?.isAnonymous,
+      tenantId: safeAuth?.currentUser?.tenantId,
     },
   };
   console.error('Firestore Error:', JSON.stringify(errInfo));
@@ -104,8 +126,9 @@ export function handleFirestoreError(
 }
 
 export async function testConnection(): Promise<boolean> {
+  if (!safeDb) return false;
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    await getDocFromServer(doc(safeDb, 'test', 'connection'));
     return true;
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
@@ -201,9 +224,9 @@ export async function fetchMyEntitlement(uid: string): Promise<UserEntitlement |
 }
 
 export async function fetchPaymentSettings(): Promise<PaymentSettings> {
-  const path = 'siteSettings/payment';
+  if (!safeDb) return DEFAULT_PAYMENT_SETTINGS;
   try {
-    const snap = await getDoc(doc(db, 'siteSettings', 'payment'));
+    const snap = await getDoc(doc(safeDb, 'siteSettings', 'payment'));
     if (!snap.exists()) return DEFAULT_PAYMENT_SETTINGS;
     const data = snap.data() as Partial<PaymentSettings>;
     return {
@@ -373,8 +396,9 @@ export async function fetchPublicGiftFromFirestore(slug: string): Promise<{
   status: 'found' | 'not_found' | 'locked';
   gift?: StoredGiftDoc;
 }> {
+  if (!safeDb) return { status: 'not_found' };
   try {
-    const snap = await getDoc(doc(db, 'gifts', slug));
+    const snap = await getDoc(doc(safeDb, 'gifts', slug));
     if (!snap.exists()) return { status: 'not_found' };
     const data = snap.data() as Omit<StoredGiftDoc, 'slug'>;
     return { status: 'found', gift: { slug: snap.id, ...data } };

@@ -8,6 +8,7 @@ import {
   fetchMyEntitlement,
   fetchPaymentSettings,
   googleProvider,
+  isFirebaseConfigured,
   testConnection,
 } from '../lib/firebase';
 import type { PaymentSettings, UserEntitlement } from '../types';
@@ -46,13 +47,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refreshEntitlement = useCallback(async (): Promise<UserEntitlement | null> => {
-    const current = auth.currentUser;
-    if (!current) {
+    if (!isFirebaseConfigured || !auth?.currentUser) {
       setEntitlement(null);
       return null;
     }
     try {
-      const ent = await fetchMyEntitlement(current.uid);
+      const ent = await fetchMyEntitlement(auth.currentUser.uid);
       setEntitlement(ent);
       return ent;
     } catch {
@@ -61,6 +61,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    if (!isFirebaseConfigured || !auth) {
+      setAuthReady(true);
+      return;
+    }
+
     void testConnection();
     void refreshPaymentSettings();
 
@@ -97,6 +102,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [refreshPaymentSettings]);
 
   const signInWithGoogle = useCallback(async (): Promise<User | null> => {
+    if (!isFirebaseConfigured || !auth) {
+      setAuthError(
+        'Netlify-তে Firebase Environment Variables এখনো সেট করা হয়নি অথবা নতুন করে Clear cache & deploy করা হয়নি।',
+      );
+      return null;
+    }
     setSigningIn(true);
     setAuthError('');
     try {
@@ -119,7 +130,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOutUser = useCallback(async () => {
     setAuthError('');
-    await signOut(auth);
+    if (isFirebaseConfigured && auth) {
+      await signOut(auth);
+    }
     setUser(null);
     setIsAdmin(false);
     setEntitlement(null);
