@@ -8,12 +8,16 @@ import {
   Gift,
   LayoutDashboard,
   LogOut,
+  Megaphone,
   Menu,
+  Play,
+  Plus,
   RefreshCw,
   Search,
   Settings,
   ShieldAlert,
   ShieldCheck,
+  Square,
   Trash2,
   Users,
   X,
@@ -24,27 +28,38 @@ import {
   adminDeleteGift,
   adminFetchAllEntitlements,
   adminFetchAllGifts,
+  adminFetchAllPromoUsage,
   adminFetchAllUsers,
   adminFetchPaymentRequests,
   adminRejectPayment,
   adminSetManualAccess,
   adminToggleGiftPublished,
   BOOTSTRAPPED_ADMIN_EMAIL,
+  DEFAULT_CAMPAIGN_END_ISO,
+  fetchCampaignSettings,
   fetchPaymentSettings,
+  formatPaymentMethodLabel,
+  getGiftRemainingMs,
+  isCampaignCurrentlyActive,
+  isGiftExpired,
+  saveCampaignSettings,
   savePaymentSettings,
   toDateFromUnknown,
 } from '../lib/firebase';
 import type {
+  CampaignSettings,
+  CustomPaymentMethod,
   PaymentRequest,
   PaymentSettings,
   PaymentStatus,
+  PromoUsage,
   StoredGiftDoc,
   UserEntitlement,
   UserProfile,
 } from '../types';
 import { useAuth } from './AuthProvider';
 
-type AdminTab = 'overview' | 'payments' | 'users' | 'gifts' | 'settings';
+type AdminTab = 'overview' | 'campaign' | 'payments' | 'users' | 'gifts' | 'settings';
 
 interface AdminDashboardProps {
   onExitToSite: () => void;
@@ -68,6 +83,11 @@ function formatDate(value: unknown): string {
   });
 }
 
+function toDatetimeLocalValue(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 export function AdminDashboard({ onExitToSite }: AdminDashboardProps) {
   const {
     authReady,
@@ -82,6 +102,7 @@ export function AdminDashboard({ onExitToSite }: AdminDashboardProps) {
     sendVerification,
     signOutUser,
     refreshPaymentSettings,
+    refreshCampaignSettings,
     clearAuthError,
   } = useAuth();
 
@@ -98,6 +119,7 @@ export function AdminDashboard({ onExitToSite }: AdminDashboardProps) {
 
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [entitlements, setEntitlements] = useState<Record<string, UserEntitlement>>({});
+  const [promoUsages, setPromoUsages] = useState<Record<string, PromoUsage>>({});
   const [payments, setPayments] = useState<PaymentRequest[]>([]);
   const [gifts, setGifts] = useState<StoredGiftDoc[]>([]);
   const [settingsForm, setSettingsForm] = useState<Omit<PaymentSettings, 'updatedAt'>>({
@@ -106,8 +128,31 @@ export function AdminDashboard({ onExitToSite }: AdminDashboardProps) {
     nagadNumber: '',
     supportWhatsapp: '',
     instructions: '',
+    otherMethods: [],
   });
   const [savingSettings, setSavingSettings] = useState(false);
+  const [newMethodLabel, setNewMethodLabel] = useState('');
+  const [newMethodAccount, setNewMethodAccount] = useState('');
+  const [newMethodType, setNewMethodType] = useState('Personal');
+
+  const [campaignForm, setCampaignForm] = useState<{
+    enabled: boolean;
+    title: string;
+    description: string;
+    endAtLocal: string;
+    maxFreeGifts: number;
+    linkDurationHours: number;
+  }>({
+    enabled: true,
+    title: 'ডিসেম্বর স্পেশাল অফার',
+    description:
+      '৩১ ডিসেম্বর পর্যন্ত লগইন করলেই ২টি গিফট লিংক ফ্রিতে শেয়ার করা যাবে—প্রতিটি লিংক ২৪ ঘণ্টা লাইভ থাকবে। এরপর সাবস্ক্রিপশন নিতে হবে।',
+    endAtLocal: toDatetimeLocalValue(new Date(DEFAULT_CAMPAIGN_END_ISO)),
+    maxFreeGifts: 2,
+    linkDurationHours: 24,
+  });
+  const [campaignSnapshot, setCampaignSnapshot] = useState<CampaignSettings | null>(null);
+  const [savingCampaign, setSavingCampaign] = useState(false);
 
   const [paymentFilter, setPaymentFilter] = useState<'all' | PaymentStatus>('all');
   const [paymentSearch, setPaymentSearch] = useState('');
@@ -132,23 +177,37 @@ export function AdminDashboard({ onExitToSite }: AdminDashboardProps) {
     if (!isAdmin) return;
     setLoading(true);
     try {
-      const [u, e, p, g, s] = await Promise.all([
+      const [u, e, p, g, s, c, pu] = await Promise.all([
         adminFetchAllUsers(),
         adminFetchAllEntitlements(),
         adminFetchPaymentRequests(),
         adminFetchAllGifts(),
         fetchPaymentSettings(),
+        fetchCampaignSettings(),
+        adminFetchAllPromoUsage(),
       ]);
       setUsers(u);
       setEntitlements(e);
       setPayments(p);
       setGifts(g);
+      setPromoUsages(pu);
       setSettingsForm({
         priceBdt: s.priceBdt,
         bkashNumber: s.bkashNumber,
         nagadNumber: s.nagadNumber,
         supportWhatsapp: s.supportWhatsapp,
         instructions: s.instructions,
+        otherMethods: s.otherMethods || [],
+      });
+      setCampaignSnapshot(c);
+      const endD = toDateFromUnknown(c.endAt) || new Date(DEFAULT_CAMPAIGN_END_ISO);
+      setCampaignForm({
+        enabled: c.enabled,
+        title: c.title,
+        description: c.description,
+        endAtLocal: toDatetimeLocalValue(endD),
+        maxFreeGifts: c.maxFreeGifts,
+        linkDurationHours: c.linkDurationHours,
       });
     } catch (err) {
       showNotice('err', err instanceof Error ? err.message : 'ডেটা লোড করা যায়নি।');
@@ -162,19 +221,28 @@ export function AdminDashboard({ onExitToSite }: AdminDashboardProps) {
   }, [isAdmin, loadAll]);
 
   const kpis = useMemo(() => {
+    const now = Date.now();
     const lifetimeCount = Object.values(entitlements).filter((e) => e.lifetimeAccess).length;
     const pendingCount = payments.filter((p) => p.status === 'pending').length;
     const totalRevenue = payments
       .filter((p) => p.status === 'approved')
       .reduce((acc, p) => acc + (Number(p.amount) || 0), 0);
+    const promoGifts = gifts.filter((g) => g.publishMode === 'promo');
+    const promoLiveCount = promoGifts.filter((g) => g.isPublished && !isGiftExpired(g, now)).length;
+    const promoExpiredCount = promoGifts.filter((g) => isGiftExpired(g, now)).length;
+    const totalPromoClaims = Object.values(promoUsages).reduce((acc, u) => acc + (u.count || 0), 0);
     return {
       totalUsers: users.length,
       lifetimeCount,
       pendingCount,
       totalRevenue,
       totalGifts: gifts.length,
+      promoTotal: promoGifts.length,
+      promoLiveCount,
+      promoExpiredCount,
+      totalPromoClaims,
     };
-  }, [users, entitlements, payments, gifts]);
+  }, [users, entitlements, payments, gifts, promoUsages]);
 
   const filteredPayments = useMemo(() => {
     const q = paymentSearch.trim().toLowerCase();
@@ -329,6 +397,40 @@ export function AdminDashboard({ onExitToSite }: AdminDashboardProps) {
       showNotice('err', err instanceof Error ? err.message : 'সেটিংস সেভ করা যায়নি।');
     } finally {
       setSavingSettings(false);
+    }
+  };
+
+  const handleSaveCampaign = async (overrideEnabled?: boolean) => {
+    setSavingCampaign(true);
+    try {
+      const nextEnabled = typeof overrideEnabled === 'boolean' ? overrideEnabled : campaignForm.enabled;
+      const parsedEnd = new Date(campaignForm.endAtLocal);
+      const safeEndDate = Number.isNaN(parsedEnd.getTime())
+        ? new Date(DEFAULT_CAMPAIGN_END_ISO)
+        : parsedEnd;
+      await saveCampaignSettings({
+        enabled: nextEnabled,
+        title: campaignForm.title,
+        description: campaignForm.description,
+        endDate: safeEndDate,
+        maxFreeGifts: campaignForm.maxFreeGifts,
+        linkDurationHours: campaignForm.linkDurationHours,
+      });
+      setCampaignForm((p) => ({ ...p, enabled: nextEnabled }));
+      const nextSnap = await refreshCampaignSettings();
+      setCampaignSnapshot(nextSnap);
+      showNotice(
+        'ok',
+        typeof overrideEnabled === 'boolean'
+          ? overrideEnabled
+            ? 'প্রোমোশনাল ক্যাম্পেইন চালু (Run) করা হয়েছে!'
+            : 'প্রোমোশনাল ক্যাম্পেইন বন্ধ (Close) করা হয়েছে!'
+          : 'ক্যাম্পেইন সেটিংস সংরক্ষিত হয়েছে।',
+      );
+    } catch (err) {
+      showNotice('err', err instanceof Error ? err.message : 'ক্যাম্পেইন সেভ করা যায়নি।');
+    } finally {
+      setSavingCampaign(false);
     }
   };
 
@@ -564,6 +666,7 @@ export function AdminDashboard({ onExitToSite }: AdminDashboardProps) {
 
   const navItems: { id: AdminTab; label: string; icon: typeof LayoutDashboard; badge?: number }[] = [
     { id: 'overview', label: 'ওভারভিউ', icon: LayoutDashboard },
+    { id: 'campaign', label: 'ক্যাম্পেইন', icon: Megaphone },
     { id: 'payments', label: 'পেমেন্ট রিকোয়েস্ট', icon: CreditCard, badge: kpis.pendingCount },
     { id: 'users', label: 'ইউজার ও অ্যাক্সেস', icon: Users },
     { id: 'gifts', label: 'গিফট ম্যানেজার', icon: Gift },
@@ -709,7 +812,7 @@ export function AdminDashboard({ onExitToSite }: AdminDashboardProps) {
             <div className="space-y-6">
               <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
                 {[
-                  { label: 'মোট ইউজার', value: toBn(kpis.totalUsers), sub: 'রেজিস্টার্ড Google অ্যাকাউন্ট' },
+                  { label: 'মোট ইউজার', value: toBn(kpis.totalUsers), sub: 'রেজিস্টার্ড অ্যাকাউন্ট' },
                   { label: 'লাইফটাইম সদস্য', value: toBn(kpis.lifetimeCount), sub: 'সক্রিয় শেয়ার অ্যাক্সেস', tone: 'text-emerald-700' },
                   { label: 'পেন্ডিং পেমেন্ট', value: toBn(kpis.pendingCount), sub: 'যাচাইয়ের অপেক্ষায়', tone: kpis.pendingCount > 0 ? 'text-amber-600' : 'text-slate-900' },
                   { label: 'মোট আয়', value: `৳${toBn(kpis.totalRevenue)}`, sub: 'অ্যাপ্রুভড পেমেন্ট থেকে' },
@@ -763,7 +866,7 @@ export function AdminDashboard({ onExitToSite }: AdminDashboardProps) {
                                 <div className="text-xs text-slate-500">{req.userEmail}</div>
                               </td>
                               <td className="px-5 py-3 font-mono text-xs text-slate-700">
-                                <div>{req.method.toUpperCase()} · {req.trxId}</div>
+                                <div>{formatPaymentMethodLabel(req.method, req.methodLabel)} · {req.trxId}</div>
                                 <div className="text-slate-500">{req.senderNumber}</div>
                               </td>
                               <td className="px-5 py-3 text-right font-semibold tabular-nums">
@@ -791,6 +894,193 @@ export function AdminDashboard({ onExitToSite }: AdminDashboardProps) {
               </div>
             </div>
           )}
+
+          {/* ===== CAMPAIGN MANAGER TAB ===== */}
+          {tab === 'campaign' && (() => {
+            const isActive = campaignSnapshot ? isCampaignCurrentlyActive(campaignSnapshot) : false;
+            const endD = campaignSnapshot ? toDateFromUnknown(campaignSnapshot.endAt) : null;
+            const isExpiredByDate = endD ? Date.now() > endD.getTime() : false;
+            const statusLabel = !campaignForm.enabled
+              ? 'বন্ধ (Closed)'
+              : isExpiredByDate
+                ? 'মেয়াদ শেষ'
+                : isActive
+                  ? 'চলমান (Running)'
+                  : 'বন্ধ';
+            const statusClass = isActive
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+              : 'border-red-200 bg-red-50 text-red-700';
+
+            return (
+              <div className="space-y-6">
+                {/* Campaign Live Status & Quick Run/Close */}
+                <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#E2E8F0] bg-white p-5">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <h2 className="text-base font-bold text-slate-900">প্রোমোশনাল ক্যাম্পেইন কন্ট্রোল</h2>
+                      <span className={`rounded-full border px-3 py-0.5 text-xs font-bold ${statusClass}`}>
+                        {statusLabel}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-slate-500">
+                      এখান থেকে এক ক্লিকে ক্যাম্পেইন চালু (Run), বন্ধ (Close) বা তারিখ/সীমা পরিবর্তন করতে পারবেন।
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={savingCampaign || campaignForm.enabled}
+                      onClick={() => void handleSaveCampaign(true)}
+                      className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-xs font-bold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      <Play className="h-3.5 w-3.5 fill-white" />
+                      <span>ক্যাম্পেইন চালু (Run)</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingCampaign || !campaignForm.enabled}
+                      onClick={() => void handleSaveCampaign(false)}
+                      className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg bg-red-600 px-4 text-xs font-bold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      <Square className="h-3.5 w-3.5 fill-white" />
+                      <span>ক্যাম্পেইন বন্ধ (Close)</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Campaign KPIs */}
+                <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+                  {[
+                    { label: 'মোট ফ্রি দাবি', value: toBn(kpis.totalPromoClaims), sub: 'ইউজার কোটা ব্যবহার' },
+                    { label: 'মোট প্রোমো গিফট', value: toBn(kpis.promoTotal), sub: 'ক্যাম্পেইন মোডে পাবলিশ' },
+                    { label: 'এখন লাইভ প্রোমো', value: toBn(kpis.promoLiveCount), sub: '২৪ ঘণ্টার মধ্যে সক্রিয়', tone: 'text-emerald-700' },
+                    { label: 'মেয়াদ শেষ প্রোমো', value: toBn(kpis.promoExpiredCount), sub: 'ইনঅ্যাকটিভ লিংক', tone: 'text-rose-600' },
+                  ].map((card) => (
+                    <div key={card.label} className="rounded-xl border border-[#E2E8F0] bg-white p-5">
+                      <p className="text-xs font-medium text-slate-500">{card.label}</p>
+                      <p className={`mt-2 text-2xl font-bold tabular-nums ${card.tone || 'text-slate-900'}`}>
+                        {card.value}
+                      </p>
+                      <p className="mt-1 text-xs text-slate-400">{card.sub}</p>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Edit Campaign Form */}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleSaveCampaign();
+                  }}
+                  className="max-w-2xl space-y-4 rounded-xl border border-[#E2E8F0] bg-white p-6"
+                >
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900">ক্যাম্পেইন তথ্য এডিট করুন</h3>
+                    <p className="mt-1 text-xs text-slate-500">
+                      সেভ করার সাথে সাথে হোমপেজ, ইউজার ড্যাশবোর্ড ও Firestore সিকিউরিটি রুলে নতুন নিয়ম কার্যকর হবে।
+                    </p>
+                  </div>
+
+                  <div>
+                    <label htmlFor="camp-title" className="mb-1 block text-xs font-semibold text-slate-700">
+                      ক্যাম্পেইন শিরোনাম
+                    </label>
+                    <input
+                      id="camp-title"
+                      type="text"
+                      maxLength={120}
+                      value={campaignForm.title}
+                      onChange={(e) => setCampaignForm((p) => ({ ...p, title: e.target.value }))}
+                      className="w-full rounded-lg border border-[#E2E8F0] px-3.5 py-2.5 text-sm outline-none focus:border-slate-400"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="camp-desc" className="mb-1 block text-xs font-semibold text-slate-700">
+                      অফারের বিবরণ
+                    </label>
+                    <textarea
+                      id="camp-desc"
+                      rows={3}
+                      maxLength={500}
+                      value={campaignForm.description}
+                      onChange={(e) => setCampaignForm((p) => ({ ...p, description: e.target.value }))}
+                      className="w-full rounded-lg border border-[#E2E8F0] px-3.5 py-2.5 text-sm outline-none focus:border-slate-400"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    <div>
+                      <label htmlFor="camp-end" className="mb-1 block text-xs font-semibold text-slate-700">
+                        ক্যাম্পেইন শেষের তারিখ ও সময়
+                      </label>
+                      <input
+                        id="camp-end"
+                        type="datetime-local"
+                        value={campaignForm.endAtLocal}
+                        onChange={(e) => setCampaignForm((p) => ({ ...p, endAtLocal: e.target.value }))}
+                        className="w-full rounded-lg border border-[#E2E8F0] px-3 py-2.5 text-xs font-semibold outline-none focus:border-slate-400"
+                      />
+                    </div>
+
+                    <div>
+                      <label htmlFor="camp-max" className="mb-1 block text-xs font-semibold text-slate-700">
+                        প্রতি ইউজার ফ্রি লিংক (টি)
+                      </label>
+                      <input
+                        id="camp-max"
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={campaignForm.maxFreeGifts}
+                        onChange={(e) =>
+                          setCampaignForm((p) => ({ ...p, maxFreeGifts: Number(e.target.value) }))
+                        }
+                        className="w-full rounded-lg border border-[#E2E8F0] px-3.5 py-2.5 text-sm font-semibold tabular-nums outline-none focus:border-slate-400"
+                      />
+                    </div>
+
+                    <div>
+                      <label htmlFor="camp-hours" className="mb-1 block text-xs font-semibold text-slate-700">
+                        প্রতিটি লিংক লাইভ (ঘণ্টা)
+                      </label>
+                      <input
+                        id="camp-hours"
+                        type="number"
+                        min={1}
+                        max={720}
+                        value={campaignForm.linkDurationHours}
+                        onChange={(e) =>
+                          setCampaignForm((p) => ({ ...p, linkDurationHours: Number(e.target.value) }))
+                        }
+                        className="w-full rounded-lg border border-[#E2E8F0] px-3.5 py-2.5 text-sm font-semibold tabular-nums outline-none focus:border-slate-400"
+                      />
+                    </div>
+                  </div>
+
+                  <label className="flex cursor-pointer items-center gap-2.5 pt-1 text-xs font-semibold text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={campaignForm.enabled}
+                      onChange={(e) => setCampaignForm((p) => ({ ...p, enabled: e.target.checked }))}
+                      className="h-4 w-4 rounded border-slate-300 accent-emerald-600"
+                    />
+                    <span>ক্যাম্পেইন সক্রিয় রাখুন (Enabled)</span>
+                  </label>
+
+                  <button
+                    type="submit"
+                    disabled={savingCampaign}
+                    className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-bold text-white hover:bg-slate-800 disabled:opacity-60"
+                  >
+                    <Check className="h-4 w-4" />
+                    <span>{savingCampaign ? 'সেভ হচ্ছে…' : 'ক্যাম্পেইন সেভ করুন'}</span>
+                  </button>
+                </form>
+              </div>
+            );
+          })()}
 
           {/* ===== PAYMENTS TAB ===== */}
           {tab === 'payments' && (
@@ -854,7 +1144,9 @@ export function AdminDashboard({ onExitToSite }: AdminDashboardProps) {
                               </div>
                             </td>
                             <td className="px-5 py-3 text-xs">
-                              <div className="font-bold uppercase text-slate-800">{req.method}</div>
+                              <div className="font-bold text-slate-800">
+                                {formatPaymentMethodLabel(req.method, req.methodLabel)}
+                              </div>
                               <div className="font-mono text-slate-600 tabular-nums">{req.senderNumber}</div>
                             </td>
                             <td className="px-5 py-3 font-mono text-xs font-semibold text-slate-900">
@@ -982,6 +1274,7 @@ export function AdminDashboard({ onExitToSite }: AdminDashboardProps) {
                         <tr>
                           <th className="px-5 py-3">ইউজার</th>
                           <th className="px-5 py-3">অ্যাক্সেস</th>
+                          <th className="px-5 py-3">ফ্রি লিংক</th>
                           <th className="px-5 py-3">সোর্স ও নোট</th>
                           <th className="px-5 py-3">শেষ লগইন</th>
                           <th className="px-5 py-3 text-right">ম্যানুয়াল ম্যানেজ</th>
@@ -991,6 +1284,7 @@ export function AdminDashboard({ onExitToSite }: AdminDashboardProps) {
                         {filteredUsers.map((u) => {
                           const ent = entitlements[u.uid];
                           const active = Boolean(ent?.lifetimeAccess);
+                          const pCount = promoUsages[u.uid]?.count || 0;
                           return (
                             <tr key={u.uid} className="align-top hover:bg-slate-50/60">
                               <td className="px-5 py-3">
@@ -1001,6 +1295,9 @@ export function AdminDashboard({ onExitToSite }: AdminDashboardProps) {
                                 <span className={active ? 'text-[#16A34A]' : 'text-slate-500'}>
                                   {active ? 'লাইফটাইম সক্রিয়' : 'ফ্রি / ডেমো'}
                                 </span>
+                              </td>
+                              <td className="px-5 py-3 text-xs font-semibold text-slate-700 tabular-nums">
+                                {toBn(pCount)}/{toBn(campaignForm.maxFreeGifts)}
                               </td>
                               <td className="px-5 py-3 text-xs text-slate-600">
                                 {ent ? (
@@ -1104,12 +1401,16 @@ export function AdminDashboard({ onExitToSite }: AdminDashboardProps) {
                           <th className="px-5 py-3">গিফট</th>
                           <th className="px-5 py-3">স্লাগ</th>
                           <th className="px-5 py-3">ছবি</th>
-                          <th className="px-5 py-3">স্ট্যাটাস</th>
+                          <th className="px-5 py-3">প্ল্যান / মেয়াদ</th>
                           <th className="px-5 py-3 text-right">অ্যাকশন</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#E2E8F0]">
-                        {filteredGifts.map((g) => (
+                        {filteredGifts.map((g) => {
+                          const expired = isGiftExpired(g);
+                          const remMs = getGiftRemainingMs(g);
+                          const remHours = remMs !== null ? Math.ceil(remMs / 3600000) : null;
+                          return (
                           <tr key={g.slug} className="hover:bg-slate-50/60">
                             <td className="px-5 py-3">
                               <div className="font-semibold text-slate-900">{g.title}</div>
@@ -1120,9 +1421,17 @@ export function AdminDashboard({ onExitToSite }: AdminDashboardProps) {
                             <td className="px-5 py-3 font-mono text-xs text-slate-600">{g.slug}</td>
                             <td className="px-5 py-3 text-xs tabular-nums">{toBn(g.photos.length)}টি</td>
                             <td className="px-5 py-3 text-xs font-bold">
-                              <span className={g.isPublished ? 'text-[#16A34A]' : 'text-[#D97706]'}>
-                                {g.isPublished ? 'পাবলিশড' : 'ড্রাফট / লকড'}
-                              </span>
+                              {!g.isPublished ? (
+                                <span className="text-[#D97706]">ড্রাফট / লকড</span>
+                              ) : expired ? (
+                                <span className="text-red-600">মেয়াদ শেষ (ইনঅ্যাকটিভ)</span>
+                              ) : g.publishMode === 'promo' ? (
+                                <span className="text-rose-600 tabular-nums">
+                                  প্রোমো · বাকি ~{toBn(remHours ?? 0)}ঘ.
+                                </span>
+                              ) : (
+                                <span className="text-[#16A34A]">লাইফটাইম লাইভ</span>
+                              )}
                             </td>
                             <td className="px-5 py-3 text-right">
                               <div className="inline-flex items-center gap-1.5">
@@ -1165,7 +1474,8 @@ export function AdminDashboard({ onExitToSite }: AdminDashboardProps) {
                               </div>
                             </td>
                           </tr>
-                        ))}
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -1260,6 +1570,158 @@ export function AdminDashboard({ onExitToSite }: AdminDashboardProps) {
                   onChange={(e) => setSettingsForm((p) => ({ ...p, instructions: e.target.value }))}
                   className="w-full rounded-lg border border-[#E2E8F0] px-3.5 py-2.5 text-sm outline-none focus:border-slate-400"
                 />
+              </div>
+
+              {/* Other / Custom Payment Methods Manager */}
+              <div className="space-y-3 rounded-xl border border-[#E2E8F0] bg-slate-50/70 p-4">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    অন্যান্য পেমেন্ট মেথড (Rocket, Upay, Bank, Card…)
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    বিকাশ ও নগদের পাশাপাশি সর্বোচ্চ ১২টি অতিরিক্ত পেমেন্ট মেথড যোগ বা চালু/বন্ধ করুন।
+                  </p>
+                </div>
+
+                {/* Quick Presets */}
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { id: 'rocket', label: 'Rocket (রকেট)', type: 'Personal' },
+                    { id: 'upay', label: 'Upay (উপায়)', type: 'Personal' },
+                    { id: 'cellfin', label: 'CellFin', type: 'Personal' },
+                    { id: 'bank', label: 'Bank Transfer', type: 'Bank Account' },
+                  ].map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => {
+                        setNewMethodLabel(preset.label);
+                        setNewMethodType(preset.type);
+                      }}
+                      className="cursor-pointer rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                    >
+                      + {preset.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Existing Custom Methods List */}
+                {(settingsForm.otherMethods || []).length > 0 && (
+                  <div className="space-y-2">
+                    {(settingsForm.otherMethods || []).map((m, idx) => (
+                      <div
+                        key={`${m.id}_${idx}`}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2.5"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-bold text-slate-900">{m.label}</span>
+                            {m.accountType && (
+                              <span className="text-[11px] font-medium text-slate-500">({m.accountType})</span>
+                            )}
+                          </div>
+                          <div className="font-mono text-xs text-slate-600">{m.accountNumber}</div>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-slate-600">
+                            <input
+                              type="checkbox"
+                              checked={m.enabled}
+                              onChange={(e) => {
+                                const next = (settingsForm.otherMethods || []).map((item, i) =>
+                                  i === idx ? { ...item, enabled: e.target.checked } : item,
+                                );
+                                setSettingsForm((p) => ({ ...p, otherMethods: next }));
+                              }}
+                              className="h-3.5 w-3.5 accent-emerald-600"
+                            />
+                            <span>{m.enabled ? 'চালু' : 'বন্ধ'}</span>
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = (settingsForm.otherMethods || []).filter((_, i) => i !== idx);
+                              setSettingsForm((p) => ({ ...p, otherMethods: next }));
+                            }}
+                            className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-red-200 text-red-600 hover:bg-red-50"
+                            aria-label="মেথড মুছুন"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Add New Method Inputs */}
+                {(settingsForm.otherMethods || []).length < 12 && (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                    <input
+                      type="text"
+                      maxLength={60}
+                      value={newMethodLabel}
+                      onChange={(e) => setNewMethodLabel(e.target.value)}
+                      placeholder="মেথডের নাম (যেমন: Rocket)"
+                      className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs outline-none focus:border-slate-400 sm:col-span-4"
+                    />
+                    <input
+                      type="text"
+                      maxLength={60}
+                      value={newMethodAccount}
+                      onChange={(e) => setNewMethodAccount(e.target.value)}
+                      placeholder="নম্বর বা অ্যাকাউন্ট তথ্য"
+                      className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 font-mono text-xs outline-none focus:border-slate-400 sm:col-span-4"
+                    />
+                    <input
+                      type="text"
+                      maxLength={30}
+                      value={newMethodType}
+                      onChange={(e) => setNewMethodType(e.target.value)}
+                      placeholder="ধরন (Personal/Bank)"
+                      className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs outline-none focus:border-slate-400 sm:col-span-2"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cleanLabel = newMethodLabel.trim();
+                        const cleanAcc = newMethodAccount.trim();
+                        if (!cleanLabel || !cleanAcc) {
+                          showNotice('err', 'নতুন মেথডের নাম ও নম্বর/অ্যাকাউন্ট তথ্য দিন।');
+                          return;
+                        }
+                        const slugId =
+                          cleanLabel
+                            .toLowerCase()
+                            .replace(/[^a-z0-9]+/g, '_')
+                            .replace(/^_|_$/g, '')
+                            .slice(0, 20) || `m_${Date.now().toString(36)}`;
+                        const uniqueId = (settingsForm.otherMethods || []).some((x) => x.id === slugId)
+                          ? `${slugId}_${Date.now().toString(36).slice(-3)}`
+                          : slugId;
+                        const entry: CustomPaymentMethod = {
+                          id: uniqueId,
+                          label: cleanLabel,
+                          accountNumber: cleanAcc,
+                          accountType: newMethodType.trim().slice(0, 30),
+                          enabled: true,
+                        };
+                        setSettingsForm((p) => ({
+                          ...p,
+                          otherMethods: [...(p.otherMethods || []), entry],
+                        }));
+                        setNewMethodLabel('');
+                        setNewMethodAccount('');
+                        setNewMethodType('Personal');
+                      }}
+                      className="inline-flex min-h-[36px] cursor-pointer items-center justify-center gap-1 rounded-lg bg-slate-800 px-3 text-xs font-bold text-white hover:bg-slate-700 sm:col-span-2"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>যোগ</span>
+                    </button>
+                  </div>
+                )}
               </div>
 
               <button

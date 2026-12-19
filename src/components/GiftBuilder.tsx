@@ -11,6 +11,7 @@ import {
   Plus,
   RefreshCw,
   Share2,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -19,6 +20,14 @@ import { uploadGiftPhoto } from '../lib/api';
 import { PUBLIC_SITE_URL, saveGiftToFirestore } from '../lib/firebase';
 import { DEFAULT_SAMPLE_PHOTOS, MESSAGE_TEMPLATES, QUESTION_PRESETS } from '../lib/templates';
 import { useAuth } from './AuthProvider';
+
+function toBnDigits(val: number | string): string {
+  const digits = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
+  return String(val)
+    .split('')
+    .map((ch) => digits[Number(ch)] ?? ch)
+    .join('');
+}
 
 export interface GiftDraft {
   title: string;
@@ -51,15 +60,31 @@ export function GiftBuilder({
   onRequireAccount,
   onExit,
 }: GiftBuilderProps) {
-  const { user, hasLifetimeAccess, paymentSettings } = useAuth();
+  const {
+    user,
+    hasLifetimeAccess,
+    paymentSettings,
+    campaignSettings,
+    isCampaignActive,
+    promoUsage,
+    remainingPromoLinks,
+    refreshPromoUsage,
+  } = useAuth();
   const [step, setStep] = useState(1);
   const [draft, setDraft] = useState<GiftDraft>(initialDraft);
   const [activeTemplateId, setActiveTemplateId] = useState<string>('propose');
   const [uploadingSlot, setUploadingSlot] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [creatingLink, setCreatingLink] = useState(false);
-  const [shareResult, setShareResult] = useState<{ slug: string; url: string; gift: GalleryState } | null>(null);
+  const [shareResult, setShareResult] = useState<{
+    slug: string;
+    url: string;
+    gift: GalleryState;
+    isPromo: boolean;
+    durationHours: number;
+  } | null>(null);
   const [copied, setCopied] = useState(false);
+  const canPublishPromo = !hasLifetimeAccess && isCampaignActive && remainingPromoLinks > 0;
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const targetSlotRef = useRef<number>(0);
@@ -169,7 +194,9 @@ export function GiftBuilder({
     if (!user) {
       onRequireAccount(
         'access',
-        `গিফট লিংক শেয়ার করতে প্রথমে Google দিয়ে লগইন করুন। ফ্রি ডেমো প্রিভিউ আপনি লগইন ছাড়াই দেখতে পারবেন।`,
+        isCampaignActive
+          ? `লগইন করলেই ${toBnDigits(campaignSettings.maxFreeGifts)}টি গিফট লিংক ফ্রিতে (${toBnDigits(campaignSettings.linkDurationHours)} ঘণ্টা লাইভ) শেয়ার করতে পারবে!`
+          : `গিফট লিংক শেয়ার করতে প্রথমে লগইন করুন। ফ্রি ডেমো প্রিভিউ আপনি লগইন ছাড়াই দেখতে পারবেন।`,
       );
       return;
     }
@@ -177,6 +204,9 @@ export function GiftBuilder({
     setCreatingLink(true);
     try {
       const photosToSave = draft.photos.length > 0 ? draft.photos : DEFAULT_SAMPLE_PHOTOS;
+      const shouldPublish = hasLifetimeAccess || canPublishPromo;
+      const mode = hasLifetimeAccess ? 'lifetime' : canPublishPromo ? 'promo' : 'draft';
+
       const saved = await saveGiftToFirestore({
         ownerId: user.uid,
         title: draft.title.trim() || 'আমাদের গল্প',
@@ -187,15 +217,24 @@ export function GiftBuilder({
         question: draft.question.trim() || 'আমাকে বিয়ে করবে?',
         yes: draft.yes.trim() || 'ভালোবাসি, সারাজীবন! ❤️',
         photos: photosToSave,
-        isPublished: hasLifetimeAccess,
+        isPublished: shouldPublish,
+        publishMode: mode,
+        linkDurationHours: campaignSettings.linkDurationHours,
+        currentPromoCount: promoUsage?.count || 0,
       });
 
-      if (!hasLifetimeAccess) {
+      if (!shouldPublish) {
         onRequireAccount(
           'access',
-          `আপনার গিফটটি ড্রাফট হিসেবে সেভ হয়েছে! শেয়ারেবল লিংক চালু করতে একবার ৳${paymentSettings.priceBdt} বিকাশ/নগদে পেমেন্ট করে ভেরিফিকেশনের জন্য পাঠান।`,
+          isCampaignActive
+            ? `আপনার ফ্রি ${toBnDigits(campaignSettings.maxFreeGifts)}টি গিফট লিংকের কোটা শেষ হয়েছে। গিফটটি ড্রাফট হিসেবে সেভ আছে—স্থায়ীভাবে শেয়ার করতে একবার ৳${toBnDigits(paymentSettings.priceBdt)} সাবস্ক্রিপশন নিন।`
+            : `আপনার গিফটটি ড্রাফট হিসেবে সেভ হয়েছে! শেয়ারেবল লিংক চালু করতে একবার ৳${toBnDigits(paymentSettings.priceBdt)} বিকাশ/নগদে পেমেন্ট করে ভেরিফিকেশনের জন্য পাঠান।`,
         );
         return;
+      }
+
+      if (mode === 'promo') {
+        await refreshPromoUsage();
       }
 
       const fullUrl = `${PUBLIC_SITE_URL}/?gift=${saved.slug}`;
@@ -211,7 +250,13 @@ export function GiftBuilder({
         yes: saved.yes,
         photos: saved.photos,
       };
-      setShareResult({ slug: saved.slug, url: fullUrl, gift: giftState });
+      setShareResult({
+        slug: saved.slug,
+        url: fullUrl,
+        gift: giftState,
+        isPromo: mode === 'promo',
+        durationHours: campaignSettings.linkDurationHours,
+      });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'শেয়ার লিংক তৈরি করা যায়নি।');
     } finally {
@@ -271,6 +316,11 @@ export function GiftBuilder({
           <p className="mt-2 text-sm text-[#6f4c5c]">
             এই লিংকটা <strong>{partnerName || 'প্রিয় মানুষকে'}</strong> পাঠিয়ে দাও। খুললেই সারপ্রাইজ শুরু হবে।
           </p>
+          {shareResult.isPromo && (
+            <p className="mt-3 rounded-2xl border border-[#efc0cf] bg-[#fff3f6] px-4 py-2.5 text-xs font-semibold text-[#98234a]">
+              প্রোমোশনাল ফ্রি লিংক · এটি আগামী {toBnDigits(shareResult.durationHours)} ঘণ্টা লাইভ থাকবে, এরপর স্বয়ংক্রিয়ভাবে ইনঅ্যাকটিভ হবে। স্থায়ী রাখতে যেকোনো সময় সাবস্ক্রিপশন নিতে পারবে।
+            </p>
+          )}
 
           <div className="mt-6 rounded-2xl border-2 border-[#ebd4dc] bg-[#fffafb] p-3.5 text-left font-mono text-sm break-all text-[#3d2130]">
             {shareResult.url}
@@ -847,6 +897,22 @@ export function GiftBuilder({
                 </div>
               </div>
 
+              {!hasLifetimeAccess && isCampaignActive && (
+                <div className="mt-5 rounded-2xl border border-[#efc0cf] bg-[#fff3f6] px-4 py-3.5 text-xs leading-relaxed text-[#7f1d3e]">
+                  <p className="flex items-center gap-1.5 font-bold">
+                    <Sparkles className="h-4 w-4 shrink-0 text-[#cf4370]" />
+                    <span>{campaignSettings.title}</span>
+                  </p>
+                  <p className="mt-1">
+                    {!user
+                      ? `লগইন করলেই ${toBnDigits(campaignSettings.maxFreeGifts)}টি গিফট লিংক ফ্রিতে শেয়ার করা যাবে—প্রতিটি লিংক ${toBnDigits(campaignSettings.linkDurationHours)} ঘণ্টা লাইভ থাকবে।`
+                      : remainingPromoLinks > 0
+                        ? `আপনার আরও ${toBnDigits(remainingPromoLinks)}টি ফ্রি লিংক বাকি আছে! এখন শেয়ার করলে এটি ${toBnDigits(campaignSettings.linkDurationHours)} ঘণ্টা লাইভ থাকবে।`
+                        : `আপনার ${toBnDigits(campaignSettings.maxFreeGifts)}টি ফ্রি লিংক ব্যবহার হয়ে গেছে। স্থায়ীভাবে শেয়ার করতে সাবস্ক্রিপশন নিন।`}
+                  </p>
+                </div>
+              )}
+
               <div className="mt-6 space-y-3">
                 <button
                   type="button"
@@ -863,13 +929,21 @@ export function GiftBuilder({
                   onClick={() => void handleGenerateShareLink()}
                   className="inline-flex min-h-[52px] w-full cursor-pointer items-center justify-center gap-2.5 rounded-full bg-[#cf4370] px-6 py-3 text-base font-bold text-white shadow-[0_12px_28px_rgba(207,67,112,0.34)] transition-colors hover:bg-[#be3662] disabled:opacity-60"
                 >
-                  {hasLifetimeAccess ? <Share2 className="h-5 w-5" /> : <Lock className="h-5 w-5" />}
+                  {hasLifetimeAccess || canPublishPromo ? (
+                    <Share2 className="h-5 w-5" />
+                  ) : (
+                    <Lock className="h-5 w-5" />
+                  )}
                   <span>
                     {creatingLink
                       ? 'লিংক তৈরি হচ্ছে…'
                       : hasLifetimeAccess
                         ? 'শেয়ার লিংক তৈরি করো'
-                        : `লিংক আনলক ও শেয়ার করো (৳${paymentSettings.priceBdt})`}
+                        : canPublishPromo
+                          ? `ফ্রিতে শেয়ার লিংক তৈরি করো (বাকি ${toBnDigits(remainingPromoLinks)}টি)`
+                          : !user && isCampaignActive
+                            ? 'লগইন করে ফ্রি শেয়ার লিংক নাও'
+                            : `লিংক আনলক ও শেয়ার করো (৳${toBnDigits(paymentSettings.priceBdt)})`}
                   </span>
                 </button>
               </div>

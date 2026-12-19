@@ -1,17 +1,19 @@
-import { Lock, X } from 'lucide-react';
+import { Clock, Lock, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AccountModal } from './components/AccountModal';
 import { AdminDashboard } from './components/AdminDashboard';
+import { useAuth } from './components/AuthProvider';
 import { GalleryViewport } from './components/GalleryViewport';
 import { GiftBuilder, type GiftDraft } from './components/GiftBuilder';
 import { HomeShowcase } from './components/HomeShowcase';
 import { MuseumPlaqueOverlay } from './components/MuseumPlaqueOverlay';
 import { ProposalOverlay } from './components/ProposalOverlay';
 import { StoryShareModal } from './components/StoryShareModal';
+import { UserDashboard, type UserDashboardTab } from './components/UserDashboard';
 import { WalkthroughHud } from './components/WalkthroughHud';
 import { fetchGalleryConfig, fetchGiftBySlug } from './lib/api';
 import { galleryAudio } from './lib/audio';
-import { fetchPublicGiftFromFirestore } from './lib/firebase';
+import { fetchPublicGiftFromFirestore, isGiftExpired } from './lib/firebase';
 import { DEFAULT_SAMPLE_PHOTOS, MESSAGE_TEMPLATES } from './lib/templates';
 import type { GalleryController } from './lib/three/scene';
 import type { AppView, GalleryPhoto, GalleryState, StoredGiftDoc, WalkthroughSnapshot } from './types';
@@ -44,10 +46,18 @@ function isAdminPath(): boolean {
   return p === '/admin' || p.startsWith('/admin/') || window.location.hash === '#admin';
 }
 
+function isAccountPath(): boolean {
+  if (typeof window === 'undefined') return false;
+  const p = window.location.pathname;
+  return p === '/account' || p.startsWith('/account/');
+}
+
 export default function App() {
+  const { user, isAdmin, authReady } = useAuth();
   const [view, setView] = useState<AppView>(() => {
     if (typeof window === 'undefined') return 'home';
     if (isAdminPath()) return 'admin';
+    if (isAccountPath()) return 'account';
     if (getGiftSlugFromUrl()) return 'gallery';
     return 'home';
   });
@@ -55,8 +65,13 @@ export default function App() {
   const [state, setState] = useState<GalleryState | null>(null);
   const [activeGallery, setActiveGallery] = useState<GalleryState | null>(null);
   const [returnToBuilder, setReturnToBuilder] = useState(false);
+  const [returnToAccount, setReturnToAccount] = useState(false);
   const [isSharedGiftView, setIsSharedGiftView] = useState(Boolean(getGiftSlugFromUrl()));
   const [lockedGiftNotice, setLockedGiftNotice] = useState(false);
+  const [expiredGiftNotice, setExpiredGiftNotice] = useState(false);
+
+  const [accountTab, setAccountTab] = useState<UserDashboardTab>('overview');
+  const [accountHighlight, setAccountHighlight] = useState<string | undefined>(undefined);
 
   const [accountModal, setAccountModal] = useState<{
     open: boolean;
@@ -87,6 +102,7 @@ export default function App() {
   const loadInitial = useCallback(async () => {
     setError('');
     setLockedGiftNotice(false);
+    setExpiredGiftNotice(false);
     try {
       if (isAdminPath()) {
         setView('admin');
@@ -103,6 +119,11 @@ export default function App() {
         }
         if (fsRes.status === 'found' && fsRes.gift) {
           const g = fsRes.gift;
+          const isViewerOwner = Boolean(user?.uid && g.ownerId === user.uid);
+          if (isGiftExpired(g) && !isViewerOwner && !isAdmin) {
+            setExpiredGiftNotice(true);
+            return;
+          }
           const mapped: GalleryState = {
             slug: g.slug,
             title: g.title,
@@ -150,7 +171,7 @@ export default function App() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'লোড করা যায়নি।');
     }
-  }, []);
+  }, [user?.uid, isAdmin]);
 
   useEffect(() => {
     void loadInitial();
@@ -160,7 +181,9 @@ export default function App() {
     const syncRoute = () => {
       if (isAdminPath()) {
         setView('admin');
-      } else if (view === 'admin') {
+      } else if (isAccountPath()) {
+        setView('account');
+      } else if (view === 'admin' || view === 'account') {
         setView('home');
         void loadInitial();
       }
@@ -176,12 +199,36 @@ export default function App() {
   const currentSceneState = activeGallery || state;
 
   useEffect(() => {
-    if (view !== 'admin' && currentSceneState?.title) {
-      document.title = currentSceneState.title;
-    } else if (view === 'admin') {
+    if (view === 'admin') {
       document.title = 'অ্যাডমিন প্যানেল · আমাদের গল্প';
+    } else if (view === 'account') {
+      document.title = 'আমার অ্যাকাউন্ট · আমাদের গল্প';
+    } else if (currentSceneState?.title) {
+      document.title = currentSceneState.title;
     }
   }, [view, currentSceneState?.title]);
+
+  const navigateToAccount = useCallback((tab: UserDashboardTab = 'overview', message?: string) => {
+    setAccountTab(tab);
+    setAccountHighlight(message);
+    if (typeof window !== 'undefined' && window.location.pathname !== '/account') {
+      window.history.pushState(null, '', '/account');
+    }
+    setAccountModal((prev) => ({ ...prev, open: false }));
+    setView('account');
+  }, []);
+
+  const handleOpenAccountEntry = useCallback(
+    (tab: 'access' | 'gifts' = 'access', message?: string) => {
+      const mappedTab: UserDashboardTab = tab === 'gifts' ? 'gifts' : message ? 'subscription' : 'overview';
+      if (user) {
+        navigateToAccount(mappedTab, message);
+      } else {
+        setAccountModal({ open: true, tab, message });
+      }
+    },
+    [user, navigateToAccount],
+  );
 
   const handleExitAdmin = () => {
     if (typeof window !== 'undefined') {
@@ -253,7 +300,9 @@ export default function App() {
 
   const handleOpenStoredGiftPreview = (g: StoredGiftDoc) => {
     setAccountModal((prev) => ({ ...prev, open: false }));
-    handleOpenSharedGift({
+    setReturnToAccount(view === 'account');
+    setReturnToBuilder(false);
+    setActiveGallery({
       slug: g.slug,
       title: g.title,
       names: g.names,
@@ -265,6 +314,11 @@ export default function App() {
       yes: g.yes,
       photos: g.photos.length > 0 ? g.photos : DEFAULT_SAMPLE_PHOTOS,
     });
+    setLightboxPhoto(null);
+    setManualPlaqueOpen(false);
+    setStoryShareOpen(false);
+    setSnapshot({ ...INITIAL_SNAPSHOT, totalPhotos: g.photos.length });
+    setView('gallery');
   };
 
   const handleToggleMute = () => {
@@ -276,6 +330,95 @@ export default function App() {
   // Completely separate Admin SaaS Console route (/admin)
   if (view === 'admin') {
     return <AdminDashboard onExitToSite={handleExitAdmin} />;
+  }
+
+  // Dedicated Full-Page User Dashboard (/account)
+  if (view === 'account') {
+    if (!authReady) {
+      return (
+        <div className="flex h-full w-full items-center justify-center bg-[#fff5f2] text-[#2c1621]">
+          <p className="text-sm font-semibold">অ্যাকাউন্ট লোড হচ্ছে…</p>
+        </div>
+      );
+    }
+    if (!user) {
+      return (
+        <div className="flex h-full w-full items-center justify-center bg-[#fff5f2] p-5 text-[#2c1621]">
+          <AccountModal
+            initialTab="access"
+            highlightMessage="আপনার ইউজার ড্যাশবোর্ড, গিফট ও সাবস্ক্রিপশন দেখতে লগইন করুন।"
+            onClose={() => {
+              if (typeof window !== 'undefined') window.history.replaceState(null, '', '/');
+              setView('home');
+            }}
+            onSignedIn={() => navigateToAccount('overview')}
+            onOpenGiftPreview={handleOpenStoredGiftPreview}
+          />
+        </div>
+      );
+    }
+    return (
+      <UserDashboard
+        initialTab={accountTab}
+        highlightMessage={accountHighlight}
+        onBackHome={() => {
+          if (typeof window !== 'undefined') window.history.pushState(null, '', '/');
+          setAccountHighlight(undefined);
+          setView('home');
+        }}
+        onStartBuilder={() => {
+          if (typeof window !== 'undefined') window.history.pushState(null, '', '/');
+          setAccountHighlight(undefined);
+          handleStartBuilder();
+        }}
+        onOpenGiftPreview={handleOpenStoredGiftPreview}
+      />
+    );
+  }
+
+  // Graceful expired promotional gift link screen
+  if (expiredGiftNotice) {
+    return (
+      <div className="flex h-full w-full flex-col items-center justify-center bg-[#fff5f2] p-6 text-center text-[#2c1621]">
+        <div className="mb-4 inline-flex h-14 w-14 items-center justify-center rounded-full bg-[#fef2f2] text-[#dc2626]">
+          <Clock className="h-7 w-7" />
+        </div>
+        <h1
+          className="text-2xl text-[#2c1621]"
+          style={{ fontFamily: 'var(--font-bangla-serif)' }}
+        >
+          এই গিফট লিংকটির ২৪ ঘণ্টার মেয়াদ শেষ হয়েছে
+        </h1>
+        <p className="mt-2 max-w-sm text-sm leading-relaxed text-[#6f4c5c]">
+          প্রোমোশনাল ফ্রি লিংকটি নির্ধারিত সময় পর স্বয়ংক্রিয়ভাবে ইনঅ্যাকটিভ হয়ে গেছে। গিফটটির মালিক সাবস্ক্রিপশন নিলে এটি আবার স্থায়ীভাবে চালু হবে।
+        </p>
+        <div className="mt-6 flex flex-wrap justify-center gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              window.history.replaceState(null, '', '/');
+              setExpiredGiftNotice(false);
+              setView('home');
+              void loadInitial();
+            }}
+            className="inline-flex min-h-[46px] cursor-pointer items-center rounded-full bg-[#cf4370] px-6 py-2.5 text-sm font-bold text-white hover:bg-[#be3662]"
+          >
+            মূল পাতায় ফিরে যান
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              window.history.replaceState(null, '', '/');
+              setExpiredGiftNotice(false);
+              handleOpenAccountEntry('access');
+            }}
+            className="inline-flex min-h-[46px] cursor-pointer items-center rounded-full border border-[#e7c7d2] bg-white px-6 py-2.5 text-sm font-bold text-[#6e1f3e] hover:bg-[#fff0f4]"
+          >
+            নিজের অ্যাকাউন্ট খুলুন
+          </button>
+        </div>
+      </div>
+    );
   }
 
   // Graceful locked gift screen when viewer opens an unpublished draft URL
@@ -348,7 +491,7 @@ export default function App() {
           onDraftChange={setDraft}
           onPreviewDraft={handlePreviewDraft}
           onOpenSharedGift={handleOpenSharedGift}
-          onRequireAccount={(tab, message) => setAccountModal({ open: true, tab, message })}
+          onRequireAccount={(tab, message) => handleOpenAccountEntry(tab, message)}
           onExit={() => setView('home')}
         />
         {accountModal.open && (
@@ -356,6 +499,12 @@ export default function App() {
             initialTab={accountModal.tab}
             highlightMessage={accountModal.message}
             onClose={() => setAccountModal((prev) => ({ ...prev, open: false }))}
+            onSignedIn={() =>
+              navigateToAccount(
+                accountModal.tab === 'gifts' ? 'gifts' : accountModal.message ? 'subscription' : 'overview',
+                accountModal.message,
+              )
+            }
             onOpenGiftPreview={handleOpenStoredGiftPreview}
           />
         )}
@@ -370,13 +519,16 @@ export default function App() {
           state={state}
           onStartBuilder={handleStartBuilder}
           onPreviewSample={handlePreviewSample}
-          onOpenAccount={(tab = 'access') => setAccountModal({ open: true, tab })}
+          onOpenAccount={(tab = 'access') => handleOpenAccountEntry(tab)}
         />
         {accountModal.open && (
           <AccountModal
             initialTab={accountModal.tab}
             highlightMessage={accountModal.message}
             onClose={() => setAccountModal((prev) => ({ ...prev, open: false }))}
+            onSignedIn={() =>
+              navigateToAccount(accountModal.tab === 'gifts' ? 'gifts' : 'overview')
+            }
             onOpenGiftPreview={handleOpenStoredGiftPreview}
           />
         )}
@@ -420,7 +572,10 @@ export default function App() {
         hasMessage={Boolean(currentSceneState.message)}
         onToggleMute={handleToggleMute}
         onBackToCover={() => {
-          if (returnToBuilder) {
+          if (returnToAccount) {
+            setReturnToAccount(false);
+            navigateToAccount('gifts');
+          } else if (returnToBuilder) {
             setView('builder');
           } else if (isSharedGiftView) {
             window.history.replaceState(null, '', window.location.pathname);

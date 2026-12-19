@@ -20,10 +20,14 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 import type {
+  CampaignSettings,
+  CustomPaymentMethod,
   GalleryPhoto,
+  GiftPublishMode,
   PaymentMethod,
   PaymentRequest,
   PaymentSettings,
+  PromoUsage,
   StoredGiftDoc,
   UserEntitlement,
   UserProfile,
@@ -50,7 +54,32 @@ export const DEFAULT_PAYMENT_SETTINGS: PaymentSettings = {
   nagadNumber: '01XXXXXXXXX',
   supportWhatsapp: '8801XXXXXXXXX',
   instructions:
-    'উপরের বিকাশ অথবা নগদ নম্বরে ৳১৯৯ Send Money করুন। এরপর যে নম্বর থেকে পাঠিয়েছেন এবং Transaction ID (TrxID) নিচে লিখে সাবমিট করুন। অ্যাডমিন যাচাই করলেই আপনার সারাজীবনের শেয়ার অ্যাক্সেস চালু হয়ে যাবে।',
+    'উপরের যেকোনো পেমেন্ট মাধ্যমে ৳১৯৯ Send Money / Payment করুন। এরপর যে নম্বর বা অ্যাকাউন্ট থেকে পাঠিয়েছেন এবং Transaction ID (TrxID) নিচে লিখে সাবমিট করুন। অ্যাডমিন যাচাই করলেই আপনার সারাজীবনের শেয়ার অ্যাক্সেস চালু হয়ে যাবে।',
+  otherMethods: [],
+};
+
+export function formatPaymentMethodLabel(method: string, methodLabel?: string): string {
+  if (methodLabel && methodLabel.trim()) return methodLabel.trim();
+  const key = method.toLowerCase();
+  if (key === 'bkash') return 'bKash (বিকাশ)';
+  if (key === 'nagad') return 'Nagad (নগদ)';
+  if (key === 'rocket') return 'Rocket (রকেট)';
+  if (key === 'upay') return 'Upay (উপায়)';
+  if (key === 'bank') return 'Bank Transfer';
+  if (key === 'other') return 'অন্যান্য';
+  return method.toUpperCase();
+}
+
+export const DEFAULT_CAMPAIGN_END_ISO = '2026-12-31T23:59:59+06:00';
+
+export const DEFAULT_CAMPAIGN_SETTINGS: CampaignSettings = {
+  enabled: true,
+  title: 'ডিসেম্বর স্পেশাল অফার',
+  description:
+    '৩১ ডিসেম্বর পর্যন্ত লগইন করলেই ২টি গিফট লিংক ফ্রিতে শেয়ার করা যাবে—প্রতিটি লিংক ২৪ ঘণ্টা লাইভ থাকবে। এরপর সাবস্ক্রিপশন নিতে হবে।',
+  endAt: new Date(DEFAULT_CAMPAIGN_END_ISO),
+  maxFreeGifts: 2,
+  linkDurationHours: 24,
 };
 
 let safeApp: FirebaseApp | null = null;
@@ -275,12 +304,24 @@ export async function fetchPaymentSettings(): Promise<PaymentSettings> {
     const snap = await getDoc(doc(safeDb, 'siteSettings', 'payment'));
     if (!snap.exists()) return DEFAULT_PAYMENT_SETTINGS;
     const data = snap.data() as Partial<PaymentSettings>;
+    const rawOthers = Array.isArray(data.otherMethods) ? data.otherMethods : [];
+    const otherMethods: CustomPaymentMethod[] = rawOthers
+      .filter((m): m is CustomPaymentMethod => Boolean(m && typeof m.id === 'string' && typeof m.label === 'string'))
+      .slice(0, 12)
+      .map((m) => ({
+        id: String(m.id).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'other',
+        label: String(m.label).trim().slice(0, 60),
+        accountNumber: String(m.accountNumber || '').trim().slice(0, 60),
+        accountType: String(m.accountType || '').trim().slice(0, 30),
+        enabled: typeof m.enabled === 'boolean' ? m.enabled : true,
+      }));
     return {
       priceBdt: typeof data.priceBdt === 'number' ? data.priceBdt : DEFAULT_PAYMENT_SETTINGS.priceBdt,
       bkashNumber: data.bkashNumber || DEFAULT_PAYMENT_SETTINGS.bkashNumber,
       nagadNumber: data.nagadNumber || DEFAULT_PAYMENT_SETTINGS.nagadNumber,
       supportWhatsapp: data.supportWhatsapp || DEFAULT_PAYMENT_SETTINGS.supportWhatsapp,
       instructions: data.instructions || DEFAULT_PAYMENT_SETTINGS.instructions,
+      otherMethods,
       updatedAt: data.updatedAt,
     };
   } catch {
@@ -290,6 +331,16 @@ export async function fetchPaymentSettings(): Promise<PaymentSettings> {
 
 export async function savePaymentSettings(settings: Omit<PaymentSettings, 'updatedAt'>): Promise<void> {
   const path = 'siteSettings/payment';
+  const cleanOthers = (settings.otherMethods || [])
+    .filter((m) => m.label.trim() && m.accountNumber.trim())
+    .slice(0, 12)
+    .map((m, idx) => ({
+      id: (m.id || `method_${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || `method_${idx + 1}`,
+      label: m.label.trim().slice(0, 60),
+      accountNumber: m.accountNumber.trim().slice(0, 60),
+      accountType: (m.accountType || '').trim().slice(0, 30),
+      enabled: Boolean(m.enabled),
+    }));
   try {
     await setDoc(doc(db, 'siteSettings', 'payment'), {
       priceBdt: Math.max(0, Math.min(100000, Math.round(Number(settings.priceBdt) || 199))),
@@ -297,10 +348,110 @@ export async function savePaymentSettings(settings: Omit<PaymentSettings, 'updat
       nagadNumber: settings.nagadNumber.trim().slice(0, 30),
       supportWhatsapp: settings.supportWhatsapp.trim().slice(0, 30),
       instructions: settings.instructions.trim().slice(0, 800),
+      otherMethods: cleanOthers,
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export function isCampaignCurrentlyActive(campaign: CampaignSettings, nowMs = Date.now()): boolean {
+  if (!campaign.enabled) return false;
+  if (campaign.maxFreeGifts <= 0) return false;
+  const endDate = toDateFromUnknown(campaign.endAt);
+  if (!endDate) return false;
+  return nowMs <= endDate.getTime();
+}
+
+export function isGiftExpired(gift: Pick<StoredGiftDoc, 'isPublished' | 'publishMode' | 'expiresAt'>, nowMs = Date.now()): boolean {
+  if (!gift.isPublished) return false;
+  if (gift.publishMode === 'lifetime') return false;
+  if (!gift.expiresAt) return false;
+  const exp = toDateFromUnknown(gift.expiresAt);
+  if (!exp) return false;
+  return nowMs > exp.getTime();
+}
+
+export function getGiftRemainingMs(gift: Pick<StoredGiftDoc, 'isPublished' | 'publishMode' | 'expiresAt'>, nowMs = Date.now()): number | null {
+  if (!gift.isPublished || gift.publishMode === 'lifetime' || !gift.expiresAt) return null;
+  const exp = toDateFromUnknown(gift.expiresAt);
+  if (!exp) return null;
+  return Math.max(0, exp.getTime() - nowMs);
+}
+
+export async function fetchCampaignSettings(): Promise<CampaignSettings> {
+  if (!safeDb) return DEFAULT_CAMPAIGN_SETTINGS;
+  try {
+    const snap = await getDoc(doc(safeDb, 'siteSettings', 'campaign'));
+    if (!snap.exists()) return DEFAULT_CAMPAIGN_SETTINGS;
+    const data = snap.data() as Partial<CampaignSettings>;
+    return {
+      enabled: typeof data.enabled === 'boolean' ? data.enabled : DEFAULT_CAMPAIGN_SETTINGS.enabled,
+      title: data.title || DEFAULT_CAMPAIGN_SETTINGS.title,
+      description: typeof data.description === 'string' ? data.description : DEFAULT_CAMPAIGN_SETTINGS.description,
+      endAt: data.endAt || DEFAULT_CAMPAIGN_SETTINGS.endAt,
+      maxFreeGifts:
+        typeof data.maxFreeGifts === 'number' && Number.isFinite(data.maxFreeGifts)
+          ? Math.max(0, Math.min(100, Math.round(data.maxFreeGifts)))
+          : DEFAULT_CAMPAIGN_SETTINGS.maxFreeGifts,
+      linkDurationHours:
+        typeof data.linkDurationHours === 'number' && Number.isFinite(data.linkDurationHours)
+          ? Math.max(1, Math.min(720, Math.round(data.linkDurationHours)))
+          : DEFAULT_CAMPAIGN_SETTINGS.linkDurationHours,
+      updatedAt: data.updatedAt,
+    };
+  } catch {
+    return DEFAULT_CAMPAIGN_SETTINGS;
+  }
+}
+
+export async function saveCampaignSettings(params: {
+  enabled: boolean;
+  title: string;
+  description: string;
+  endDate: Date;
+  maxFreeGifts: number;
+  linkDurationHours: number;
+}): Promise<void> {
+  const path = 'siteSettings/campaign';
+  try {
+    await setDoc(doc(db, 'siteSettings', 'campaign'), {
+      enabled: Boolean(params.enabled),
+      title: (params.title.trim() || DEFAULT_CAMPAIGN_SETTINGS.title).slice(0, 120),
+      description: params.description.trim().slice(0, 500),
+      endAt: Timestamp.fromDate(params.endDate),
+      maxFreeGifts: Math.max(0, Math.min(100, Math.round(Number(params.maxFreeGifts) || 0))),
+      linkDurationHours: Math.max(1, Math.min(720, Math.round(Number(params.linkDurationHours) || 24))),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function fetchMyPromoUsage(uid: string): Promise<PromoUsage | null> {
+  if (!safeDb) return null;
+  try {
+    const snap = await getDoc(doc(safeDb, 'promoUsage', uid));
+    if (!snap.exists()) return null;
+    return snap.data() as PromoUsage;
+  } catch {
+    return null;
+  }
+}
+
+export async function updateUserDisplayNameInFirestore(uid: string, displayName: string): Promise<void> {
+  const path = `users/${uid}`;
+  const clean = displayName.trim().slice(0, 120);
+  if (!clean) throw new Error('সঠিক নাম লিখুন।');
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      displayName: clean,
+      lastLoginAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
 
@@ -309,19 +460,23 @@ export async function submitPaymentRequest(params: {
   userName: string;
   userEmail: string;
   method: PaymentMethod;
+  methodLabel?: string;
   senderNumber: string;
   trxId: string;
   amount: number;
 }): Promise<string> {
   const reqId = `pay_${Date.now()}_${generateGiftSlug().slice(0, 6)}`;
   const path = `paymentRequests/${reqId}`;
+  const cleanMethod = params.method.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40) || 'other';
+  const cleanLabel = (params.methodLabel || formatPaymentMethodLabel(cleanMethod)).trim().slice(0, 60);
   try {
     await setDoc(doc(db, 'paymentRequests', reqId), {
       userId: params.userId,
       userName: params.userName.trim().slice(0, 120) || 'গ্রাহক',
       userEmail: params.userEmail.trim().slice(0, 200),
-      method: params.method,
-      senderNumber: params.senderNumber.trim().slice(0, 24),
+      method: cleanMethod,
+      methodLabel: cleanLabel,
+      senderNumber: params.senderNumber.trim().slice(0, 40),
       trxId: params.trxId.trim().toUpperCase().slice(0, 60),
       amount: Math.max(1, Math.min(100000, Number(params.amount) || 199)),
       status: 'pending',
@@ -368,6 +523,9 @@ export async function saveGiftToFirestore(params: {
   yes: string;
   photos: GalleryPhoto[];
   isPublished: boolean;
+  publishMode?: GiftPublishMode;
+  linkDurationHours?: number;
+  currentPromoCount?: number;
 }): Promise<StoredGiftDoc> {
   const slug = params.slug && /^[a-zA-Z0-9_-]{6,32}$/.test(params.slug) ? params.slug : generateGiftSlug();
   const path = `gifts/${slug}`;
@@ -385,6 +543,17 @@ export async function saveGiftToFirestore(params: {
       ...(p.isDefault ? { isDefault: true } : {}),
     };
   });
+
+  const publishMode: GiftPublishMode = params.isPublished
+    ? params.publishMode === 'promo'
+      ? 'promo'
+      : 'lifetime'
+    : 'draft';
+
+  const hours = Math.max(1, Math.min(720, Math.round(params.linkDurationHours || 24)));
+  const expiresAtTs =
+    publishMode === 'promo' ? Timestamp.fromMillis(Date.now() + hours * 3600 * 1000) : null;
+
   const payload = {
     ownerId: params.ownerId,
     title: (params.title.trim() || 'আমাদের গল্প').slice(0, 100),
@@ -397,10 +566,43 @@ export async function saveGiftToFirestore(params: {
     yes: (params.yes.trim() || 'ভালোবাসি, সারাজীবন! ❤️').slice(0, 250),
     photos: cleanPhotos,
     isPublished: params.isPublished,
+    publishMode,
+    ...(params.isPublished ? { publishedAt: serverTimestamp() } : {}),
+    expiresAt: expiresAtTs,
   };
 
   try {
     const ref = doc(db, 'gifts', slug);
+    if (publishMode === 'promo') {
+      const usageRef = doc(db, 'promoUsage', params.ownerId);
+      const nextCount = Math.max(0, Math.round(params.currentPromoCount || 0)) + 1;
+      const batch = writeBatch(db);
+      batch.set(ref, {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      if (nextCount === 1) {
+        batch.set(usageRef, {
+          uid: params.ownerId,
+          count: 1,
+          lastClaimAt: serverTimestamp(),
+        });
+      } else {
+        batch.update(usageRef, {
+          uid: params.ownerId,
+          count: nextCount,
+          lastClaimAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+      return {
+        slug,
+        ...payload,
+        expiresAt: expiresAtTs?.toDate(),
+      };
+    }
+
     if (params.slug && /^[a-zA-Z0-9_-]{6,32}$/.test(params.slug)) {
       const existing = await getDoc(ref);
       if (existing.exists()) {
@@ -423,7 +625,11 @@ export async function saveGiftToFirestore(params: {
         updatedAt: serverTimestamp(),
       });
     }
-    return { slug, ...payload };
+    return {
+      slug,
+      ...payload,
+      expiresAt: expiresAtTs?.toDate() ?? null,
+    };
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -470,10 +676,62 @@ export async function publishMyGift(slug: string): Promise<void> {
   try {
     await updateDoc(doc(db, 'gifts', slug), {
       isPublished: true,
+      publishMode: 'lifetime',
+      publishedAt: serverTimestamp(),
+      expiresAt: null,
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function publishExistingGiftAsPromo(params: {
+  slug: string;
+  uid: string;
+  linkDurationHours: number;
+  currentPromoCount: number;
+}): Promise<Date> {
+  const path = `gifts/${params.slug}`;
+  const hours = Math.max(1, Math.min(720, Math.round(params.linkDurationHours || 24)));
+  const expiresAtTs = Timestamp.fromMillis(Date.now() + hours * 3600 * 1000);
+  const nextCount = Math.max(0, Math.round(params.currentPromoCount || 0)) + 1;
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'gifts', params.slug), {
+      isPublished: true,
+      publishMode: 'promo',
+      publishedAt: serverTimestamp(),
+      expiresAt: expiresAtTs,
+      updatedAt: serverTimestamp(),
+    });
+    const usageRef = doc(db, 'promoUsage', params.uid);
+    if (nextCount === 1) {
+      batch.set(usageRef, {
+        uid: params.uid,
+        count: 1,
+        lastClaimAt: serverTimestamp(),
+      });
+    } else {
+      batch.update(usageRef, {
+        uid: params.uid,
+        count: nextCount,
+        lastClaimAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+    return expiresAtTs.toDate();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteMyGift(slug: string): Promise<void> {
+  const path = `gifts/${slug}`;
+  try {
+    await deleteDoc(doc(db, 'gifts', slug));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
   }
 }
 
@@ -552,7 +810,7 @@ export async function adminApprovePayment(params: {
       grantedBy: params.adminEmail.slice(0, 200),
       grantedAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-      note: `${params.request.method.toUpperCase()} TrxID: ${params.request.trxId}`.slice(0, 300),
+      note: `${formatPaymentMethodLabel(params.request.method, params.request.methodLabel)} TrxID: ${params.request.trxId}`.slice(0, 300),
     });
 
     await batch.commit();
@@ -602,11 +860,27 @@ export async function adminSetManualAccess(params: {
   }
 }
 
+export async function adminFetchAllPromoUsage(): Promise<Record<string, PromoUsage>> {
+  if (!safeDb) return {};
+  try {
+    const snap = await getDocs(query(collection(safeDb, 'promoUsage'), limit(200)));
+    const map: Record<string, PromoUsage> = {};
+    snap.docs.forEach((d) => {
+      map[d.id] = d.data() as PromoUsage;
+    });
+    return map;
+  } catch {
+    return {};
+  }
+}
+
 export async function adminToggleGiftPublished(slug: string, isPublished: boolean): Promise<void> {
   const path = `gifts/${slug}`;
   try {
     await updateDoc(doc(db, 'gifts', slug), {
       isPublished,
+      publishMode: isPublished ? 'lifetime' : 'draft',
+      ...(isPublished ? { publishedAt: serverTimestamp(), expiresAt: null } : {}),
       updatedAt: serverTimestamp(),
     });
   } catch (err) {

@@ -57,7 +57,7 @@ service cloud.firestore {
 
     function isValidPaymentRequest(data) {
       return data.keys().hasOnly([
-          'userId', 'userName', 'userEmail', 'method', 'senderNumber',
+          'userId', 'userName', 'userEmail', 'method', 'methodLabel', 'senderNumber',
           'trxId', 'amount', 'status', 'adminNote', 'reviewedBy',
           'reviewedAt', 'createdAt'
         ]) &&
@@ -68,8 +68,9 @@ service cloud.firestore {
         data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
         data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120 &&
         data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 200 &&
-        data.method in ['bkash', 'nagad'] &&
-        data.senderNumber is string && data.senderNumber.size() >= 8 && data.senderNumber.size() <= 24 &&
+        data.method is string && data.method.size() >= 1 && data.method.size() <= 40 && data.method.matches('^[a-zA-Z0-9_-]+$') &&
+        (!('methodLabel' in data) || (data.methodLabel is string && data.methodLabel.size() <= 60)) &&
+        data.senderNumber is string && data.senderNumber.size() >= 4 && data.senderNumber.size() <= 40 &&
         data.trxId is string && data.trxId.size() >= 4 && data.trxId.size() <= 60 &&
         (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 100000 &&
         data.status in ['pending', 'approved', 'rejected'] &&
@@ -79,10 +80,50 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function campaignExists() {
+      return exists(/databases/$(database)/documents/siteSettings/campaign);
+    }
+
+    function campaignDoc() {
+      return get(/databases/$(database)/documents/siteSettings/campaign).data;
+    }
+
+    function isCampaignActive() {
+      return (campaignExists() &&
+          campaignDoc().enabled == true &&
+          request.time <= campaignDoc().endAt) ||
+        (!campaignExists() && request.time <= timestamp.date(2027, 1, 1));
+    }
+
+    function getCampaignMaxFree() {
+      return campaignExists() ? campaignDoc().maxFreeGifts : 2;
+    }
+
+    function getCampaignHours() {
+      return campaignExists() ? campaignDoc().linkDurationHours : 24;
+    }
+
+    function isValidPromoExpiry(data) {
+      return ('expiresAt' in data) &&
+        data.expiresAt is timestamp &&
+        data.expiresAt > request.time &&
+        data.expiresAt <= request.time + duration.value(getCampaignHours() + 1, 'h');
+    }
+
+    function promoIncremented(uid) {
+      let usagePath = /databases/$(database)/documents/promoUsage/$(uid);
+      return existsAfter(usagePath) && (
+        (!exists(usagePath) && getAfter(usagePath).data.count == 1) ||
+        (exists(usagePath) && getAfter(usagePath).data.count == get(usagePath).data.count + 1)
+      ) && getAfter(usagePath).data.count <= getCampaignMaxFree() &&
+        getAfter(usagePath).data.lastClaimAt == request.time;
+    }
+
     function isValidGift(data) {
       return data.keys().hasOnly([
           'ownerId', 'title', 'names', 'boyName', 'girlName', 'proposer',
           'message', 'question', 'yes', 'photos', 'isPublished',
+          'publishMode', 'publishedAt', 'expiresAt',
           'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasAll([
@@ -101,13 +142,16 @@ service cloud.firestore {
         data.yes is string && data.yes.size() >= 1 && data.yes.size() <= 250 &&
         data.photos is list && data.photos.size() <= 12 &&
         data.isPublished is bool &&
+        (!('publishMode' in data) || data.publishMode in ['draft', 'promo', 'lifetime']) &&
+        (!('publishedAt' in data) || data.publishedAt is timestamp) &&
+        (!('expiresAt' in data) || data.expiresAt == null || data.expiresAt is timestamp) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
 
     function isValidPaymentSettings(data) {
       return data.keys().hasOnly([
-          'priceBdt', 'bkashNumber', 'nagadNumber', 'supportWhatsapp', 'instructions', 'updatedAt'
+          'priceBdt', 'bkashNumber', 'nagadNumber', 'supportWhatsapp', 'instructions', 'otherMethods', 'updatedAt'
         ]) &&
         data.keys().hasAll([
           'priceBdt', 'bkashNumber', 'nagadNumber', 'supportWhatsapp', 'instructions', 'updatedAt'
@@ -117,6 +161,23 @@ service cloud.firestore {
         data.nagadNumber is string && data.nagadNumber.size() <= 30 &&
         data.supportWhatsapp is string && data.supportWhatsapp.size() <= 30 &&
         data.instructions is string && data.instructions.size() <= 800 &&
+        (!('otherMethods' in data) || (data.otherMethods is list && data.otherMethods.size() <= 12)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCampaignSettings(data) {
+      return data.keys().hasOnly([
+          'enabled', 'title', 'description', 'endAt', 'maxFreeGifts', 'linkDurationHours', 'updatedAt'
+        ]) &&
+        data.keys().hasAll([
+          'enabled', 'title', 'description', 'endAt', 'maxFreeGifts', 'linkDurationHours', 'updatedAt'
+        ]) &&
+        data.enabled is bool &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.description is string && data.description.size() <= 500 &&
+        data.endAt is timestamp &&
+        (data.maxFreeGifts is int) && data.maxFreeGifts >= 0 && data.maxFreeGifts <= 100 &&
+        (data.linkDurationHours is int) && data.linkDurationHours >= 1 && data.linkDurationHours <= 720 &&
         data.updatedAt is timestamp;
     }
 
@@ -155,6 +216,29 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // Per-user promotional free gift counter (strictly increment-only during active campaign)
+    match /promoUsage/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && isSignedIn() && isOwner(uid) &&
+        isCampaignActive() &&
+        request.resource.data.keys().hasOnly(['uid', 'count', 'lastClaimAt']) &&
+        request.resource.data.keys().hasAll(['uid', 'count', 'lastClaimAt']) &&
+        request.resource.data.uid == uid &&
+        request.resource.data.count == 1 &&
+        request.resource.data.count <= getCampaignMaxFree() &&
+        request.resource.data.lastClaimAt == request.time;
+      allow update: if isValidId(uid) && isSignedIn() && isOwner(uid) &&
+        isCampaignActive() &&
+        request.resource.data.keys().hasOnly(['uid', 'count', 'lastClaimAt']) &&
+        request.resource.data.keys().hasAll(['uid', 'count', 'lastClaimAt']) &&
+        request.resource.data.uid == uid &&
+        request.resource.data.count == resource.data.count + 1 &&
+        request.resource.data.count <= getCampaignMaxFree() &&
+        request.resource.data.lastClaimAt == request.time;
+      allow delete: if isAdmin();
+    }
+
     // bKash / Nagad payment requests queue
     match /paymentRequests/{reqId} {
       allow get: if isValidId(reqId) && (isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid));
@@ -186,7 +270,17 @@ service cloud.firestore {
       allow create: if isValidId(slug) && isSignedIn() &&
         isValidGift(request.resource.data) &&
         request.resource.data.ownerId == request.auth.uid &&
-        (request.resource.data.isPublished == false || hasLifetimeAccess(request.auth.uid) || isAdmin()) &&
+        (
+          request.resource.data.isPublished == false ||
+          hasLifetimeAccess(request.auth.uid) ||
+          isAdmin() ||
+          (
+            request.resource.data.publishMode == 'promo' &&
+            isCampaignActive() &&
+            isValidPromoExpiry(request.resource.data) &&
+            promoIncremented(request.auth.uid)
+          )
+        ) &&
         request.resource.data.createdAt == request.time &&
         request.resource.data.updatedAt == request.time;
       allow update: if isValidId(slug) && isSignedIn() &&
@@ -195,19 +289,35 @@ service cloud.firestore {
           resource.data.ownerId == request.auth.uid &&
           request.resource.data.ownerId == resource.data.ownerId &&
           request.resource.data.createdAt == resource.data.createdAt &&
-          (request.resource.data.isPublished == false || hasLifetimeAccess(request.auth.uid))
+          (
+            request.resource.data.isPublished == false ||
+            hasLifetimeAccess(request.auth.uid) ||
+            (
+              request.resource.data.publishMode == 'promo' &&
+              resource.data.isPublished == true &&
+              resource.data.publishMode == 'promo' &&
+              request.resource.data.expiresAt == resource.data.expiresAt
+            ) ||
+            (
+              request.resource.data.publishMode == 'promo' &&
+              isCampaignActive() &&
+              isValidPromoExpiry(request.resource.data) &&
+              promoIncremented(request.auth.uid)
+            )
+          )
         )) &&
         request.resource.data.updatedAt == request.time;
       allow delete: if isValidId(slug) && (isAdmin() || (isSignedIn() && resource.data.ownerId == request.auth.uid));
     }
 
-    // Public checkout settings (admin-only writes)
+    // Public checkout & promotional campaign settings (admin-only writes)
     match /siteSettings/{docId} {
-      allow get: if docId == 'payment';
+      allow get: if docId == 'payment' || docId == 'campaign';
       allow list: if isAdmin();
-      allow create, update: if docId == 'payment' && isAdmin() &&
-        isValidPaymentSettings(request.resource.data) &&
-        request.resource.data.updatedAt == request.time;
+      allow create, update: if isAdmin() && (
+        (docId == 'payment' && isValidPaymentSettings(request.resource.data) && request.resource.data.updatedAt == request.time) ||
+        (docId == 'campaign' && isValidCampaignSettings(request.resource.data) && request.resource.data.updatedAt == request.time)
+      );
       allow delete: if false;
     }
 

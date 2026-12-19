@@ -38,8 +38,9 @@
         "userId": { "type": "string", "description": "Submitting customer UID" },
         "userName": { "type": "string", "description": "Customer name" },
         "userEmail": { "type": "string", "format": "email", "description": "Customer email" },
-        "method": { "type": "string", "enum": ["bkash", "nagad"], "description": "Payment wallet method" },
-        "senderNumber": { "type": "string", "description": "Sender mobile number" },
+        "method": { "type": "string", "description": "Payment wallet or custom method ID (e.g. bkash, nagad, rocket, upay, bank, other)" },
+        "methodLabel": { "type": "string", "description": "Optional human-readable payment method name" },
+        "senderNumber": { "type": "string", "description": "Sender mobile number or account identifier" },
         "trxId": { "type": "string", "description": "Transaction ID from bKash/Nagad" },
         "amount": { "type": "number", "description": "Amount paid in BDT" },
         "status": { "type": "string", "enum": ["pending", "approved", "rejected"], "description": "Review status" },
@@ -77,7 +78,10 @@
         "question": { "type": "string", "description": "Proposal question" },
         "yes": { "type": "string", "description": "Celebration message" },
         "photos": { "type": "array", "description": "Up to 12 photo metadata items" },
-        "isPublished": { "type": "boolean", "description": "True only if owner has lifetime access or admin published" },
+        "isPublished": { "type": "boolean", "description": "True if owner has lifetime access, active promo claim, or admin published" },
+        "publishMode": { "type": "string", "enum": ["draft", "promo", "lifetime"], "description": "Publication mode controlling expiry" },
+        "publishedAt": { "type": "string", "format": "date-time", "description": "When gift was last published" },
+        "expiresAt": { "type": "string", "format": "date-time", "description": "Optional expiration timestamp for promotional links" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Last update timestamp" }
       },
@@ -107,9 +111,36 @@
         "nagadNumber": { "type": "string", "description": "Nagad Personal/Merchant number" },
         "supportWhatsapp": { "type": "string", "description": "Admin WhatsApp number for quick verification" },
         "instructions": { "type": "string", "description": "Bengali checkout instructions" },
+        "otherMethods": { "type": "array", "description": "Up to 12 admin-configured additional payment methods (Rocket, Upay, Bank, etc.)" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Last updated timestamp" }
       },
       "required": ["priceBdt", "bkashNumber", "nagadNumber", "supportWhatsapp", "instructions", "updatedAt"]
+    },
+    "CampaignSettings": {
+      "title": "CampaignSettings",
+      "description": "Admin-managed promotional campaign settings (docId: campaign).",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean", "description": "Whether the promotional campaign is currently running" },
+        "title": { "type": "string", "description": "Campaign heading displayed to users" },
+        "description": { "type": "string", "description": "Short Bengali offer description" },
+        "endAt": { "type": "string", "format": "date-time", "description": "Campaign deadline timestamp" },
+        "maxFreeGifts": { "type": "number", "description": "Maximum free promo gift links allowed per user" },
+        "linkDurationHours": { "type": "number", "description": "Hours each promo gift link remains live" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last updated timestamp" }
+      },
+      "required": ["enabled", "title", "description", "endAt", "maxFreeGifts", "linkDurationHours", "updatedAt"]
+    },
+    "PromoUsage": {
+      "title": "PromoUsage",
+      "description": "Per-user atomic counter enforcing promotional free gift link quota.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "User UID" },
+        "count": { "type": "number", "description": "Total promo links claimed by this user" },
+        "lastClaimAt": { "type": "string", "format": "date-time", "description": "Most recent promo claim timestamp" }
+      },
+      "required": ["uid", "count", "lastClaimAt"]
     },
     "AdminMember": {
       "title": "AdminMember",
@@ -123,7 +154,7 @@
     }
   },
   "auth": {
-    "providers": ["google.com"]
+    "providers": ["google.com", "password"]
   },
   "firestore": {
     "/users/{uid}": {
@@ -133,6 +164,10 @@
     "/entitlements/{uid}": {
       "schema": { "$ref": "#/entities/Entitlement" },
       "description": "Lifetime access flags. Managed strictly by admins."
+    },
+    "/promoUsage/{uid}": {
+      "schema": { "$ref": "#/entities/PromoUsage" },
+      "description": "Per-user promotional free gift counter enforced by rules."
     },
     "/paymentRequests/{reqId}": {
       "schema": { "$ref": "#/entities/PaymentRequest" },
@@ -144,7 +179,7 @@
     },
     "/siteSettings/{docId}": {
       "schema": { "$ref": "#/entities/PaymentSettings" },
-      "description": "Site-wide payment settings document (docId: payment)."
+      "description": "Site-wide settings documents (docId: payment or campaign)."
     },
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminMember" },

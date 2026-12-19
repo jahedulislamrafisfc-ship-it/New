@@ -24,7 +24,8 @@ export function HomeShowcase({
   onPreviewSample,
   onOpenAccount,
 }: HomeShowcaseProps) {
-  const { user, hasLifetimeAccess, paymentSettings } = useAuth();
+  const { user, hasLifetimeAccess, paymentSettings, campaignSettings, isCampaignActive, remainingPromoLinks } =
+    useAuth();
   const heroMain = state.photos[0]?.url || '/src/assets/images/memory_starlight_promise_1797622037243.jpg';
   const sideThumbs = state.photos.slice(1, 4);
   const priceBn = toBn(paymentSettings.priceBdt);
@@ -58,6 +59,32 @@ export function HomeShowcase({
       </header>
 
       <main className="mx-auto max-w-5xl px-5 pb-20 sm:px-8">
+        {isCampaignActive && (
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#efc0cf] bg-[#fff0f4] px-4 py-3 text-sm text-[#6e1f3e] sm:px-5">
+            <div className="flex items-start gap-2.5">
+              <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#cf4370]" aria-hidden="true" />
+              <div>
+                <p className="font-bold">{campaignSettings.title}</p>
+                <p className="text-xs leading-relaxed text-[#7f3c55]">{campaignSettings.description}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => (user ? onOpenAccount('gifts') : onOpenAccount('access'))}
+              className="inline-flex min-h-[38px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-[#cf4370] px-4 text-xs font-bold text-white hover:bg-[#be3662]"
+            >
+              <span>
+                {user
+                  ? hasLifetimeAccess
+                    ? 'ড্যাশবোর্ডে যাও'
+                    : `বাকি ${toBn(remainingPromoLinks)}টি ফ্রি লিংক`
+                  : 'লগইন করে ফ্রি নাও'}
+              </span>
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
         {/* Hero Split */}
         <section className="grid grid-cols-1 items-center gap-8 pb-14 pt-4 lg:grid-cols-12 lg:gap-12 lg:pb-20 lg:pt-8">
           <div className="lg:col-span-6">

@@ -20,6 +20,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   fetchMyGifts,
   fetchMyPaymentRequests,
+  formatPaymentMethodLabel,
   PUBLIC_SITE_URL,
   publishMyGift,
   submitPaymentRequest,
@@ -32,6 +33,7 @@ interface AccountModalProps {
   initialTab?: 'access' | 'gifts';
   highlightMessage?: string;
   onClose: () => void;
+  onSignedIn?: () => void;
   onOpenGiftPreview: (gift: StoredGiftDoc) => void;
   onGiftPublished?: (slug: string) => void;
 }
@@ -54,6 +56,7 @@ export function AccountModal({
   initialTab = 'access',
   highlightMessage,
   onClose,
+  onSignedIn,
   onOpenGiftPreview,
   onGiftPublished,
 }: AccountModalProps) {
@@ -83,6 +86,7 @@ export function AccountModal({
 
   const [tab, setTab] = useState<'access' | 'gifts'>(initialTab);
   const [method, setMethod] = useState<PaymentMethod>('bkash');
+  const [customMethodName, setCustomMethodName] = useState('');
   const [senderNumber, setSenderNumber] = useState('');
   const [trxId, setTrxId] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -115,9 +119,13 @@ export function AccountModal({
   }, [user, refreshEntitlement, refreshPaymentSettings]);
 
   useEffect(() => {
+    if (user && onSignedIn) {
+      onSignedIn();
+      return;
+    }
     if (user) void loadAccountData();
     else void refreshPaymentSettings();
-  }, [user, loadAccountData, refreshPaymentSettings]);
+  }, [user, onSignedIn, loadAccountData, refreshPaymentSettings]);
 
   const copyText = async (text: string, key: string) => {
     try {
@@ -137,11 +145,22 @@ export function AccountModal({
 
     const cleanSender = senderNumber.trim();
     const cleanTrx = trxId.trim().toUpperCase();
-    if (cleanSender.length < 10) {
-      setStatusError('সঠিক ১১ সংখ্যার মোবাইল নম্বর লিখুন যেখান থেকে টাকা পাঠিয়েছেন।');
+    const isWallet = method === 'bkash' || method === 'nagad';
+    const matchedCustom = (paymentSettings.otherMethods || []).find((m) => m.id === method && m.enabled);
+    const resolvedLabel =
+      method === 'other'
+        ? customMethodName.trim() || 'অন্যান্য'
+        : matchedCustom?.label || formatPaymentMethodLabel(method);
+
+    if (method === 'other' && customMethodName.trim().length < 2) {
+      setStatusError('অনুগ্রহ করে যে মাধ্যমে পেমেন্ট করেছেন তার নাম লিখুন।');
       return;
     }
-    if (cleanTrx.length < 5) {
+    if (cleanSender.length < (isWallet ? 10 : 4)) {
+      setStatusError('সঠিক প্রেরক নম্বর বা অ্যাকাউন্ট তথ্য লিখুন।');
+      return;
+    }
+    if (cleanTrx.length < 4) {
       setStatusError('সঠিক Transaction ID (TrxID) লিখুন।');
       return;
     }
@@ -153,12 +172,14 @@ export function AccountModal({
         userName: user.displayName || user.email?.split('@')[0] || 'গ্রাহক',
         userEmail: user.email || '',
         method,
+        methodLabel: resolvedLabel,
         senderNumber: cleanSender,
         trxId: cleanTrx,
         amount: paymentSettings.priceBdt,
       });
       setSenderNumber('');
       setTrxId('');
+      setCustomMethodName('');
       setStatusSuccess(
         'পেমেন্ট তথ্য সফলভাবে জমা হয়েছে! অ্যাডমিন যাচাই করলেই আপনার লাইফটাইম অ্যাক্সেস চালু হয়ে যাবে।',
       );
@@ -522,6 +543,36 @@ export function AccountModal({
                               {copiedKey === 'nagad' ? <Check className="h-3.5 w-3.5 text-[#16a34a]" /> : <Copy className="h-3.5 w-3.5" />}
                             </button>
                           </div>
+                        {(paymentSettings.otherMethods || [])
+                          .filter((m) => m.enabled)
+                          .map((m) => (
+                            <div
+                              key={m.id}
+                              className="flex items-center justify-between rounded-xl border border-[#dfd2ec] bg-[#faf7fd] px-3.5 py-2.5"
+                            >
+                              <div className="min-w-0 pr-2">
+                                <span className="block text-[11px] font-bold text-[#6d28d9]">
+                                  {m.label}
+                                  {m.accountType ? ` · ${m.accountType}` : ''}
+                                </span>
+                                <span className="block truncate font-mono text-sm font-bold text-[#2c1621] tabular-nums">
+                                  {m.accountNumber}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => void copyText(m.accountNumber, `custom_${m.id}`)}
+                                className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[#d6c4ea] bg-white text-[#6d28d9]"
+                                aria-label={`${m.label} কপি`}
+                              >
+                                {copiedKey === `custom_${m.id}` ? (
+                                  <Check className="h-3.5 w-3.5 text-[#16a34a]" />
+                                ) : (
+                                  <Copy className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                            </div>
+                          ))}
                         </div>
 
                         <p className="mt-3 text-xs leading-relaxed text-[#5c3e4b]">
@@ -533,11 +584,11 @@ export function AccountModal({
                       <form onSubmit={(e) => void handleSubmitPayment(e)} className="space-y-3.5 rounded-2xl border border-[#ebd2db] bg-white p-5">
                         <p className="text-sm font-bold text-[#2c1621]">পেমেন্টের তথ্য জমা দিন</p>
 
-                        <div className="grid grid-cols-2 gap-2.5">
+                        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                           <button
                             type="button"
                             onClick={() => setMethod('bkash')}
-                            className={`min-h-[42px] cursor-pointer rounded-xl border-2 text-sm font-bold transition-colors ${
+                            className={`min-h-[42px] cursor-pointer rounded-xl border-2 text-xs font-bold transition-colors sm:text-sm ${
                               method === 'bkash'
                                 ? 'border-[#cf4370] bg-[#fdeaf0] text-[#98234a]'
                                 : 'border-[#ebd4dc] bg-white text-[#5a3b49]'
@@ -548,7 +599,7 @@ export function AccountModal({
                           <button
                             type="button"
                             onClick={() => setMethod('nagad')}
-                            className={`min-h-[42px] cursor-pointer rounded-xl border-2 text-sm font-bold transition-colors ${
+                            className={`min-h-[42px] cursor-pointer rounded-xl border-2 text-xs font-bold transition-colors sm:text-sm ${
                               method === 'nagad'
                                 ? 'border-[#ea580c] bg-[#fff1e8] text-[#c2410c]'
                                 : 'border-[#ebd4dc] bg-white text-[#5a3b49]'
@@ -556,16 +607,60 @@ export function AccountModal({
                           >
                             নগদ (Nagad)
                           </button>
+                          {(paymentSettings.otherMethods || [])
+                            .filter((m) => m.enabled)
+                            .map((m) => (
+                              <button
+                                key={m.id}
+                                type="button"
+                                onClick={() => setMethod(m.id)}
+                                className={`min-h-[42px] cursor-pointer rounded-xl border-2 text-xs font-bold transition-colors sm:text-sm ${
+                                  method === m.id
+                                    ? 'border-[#7c3aed] bg-[#f5f3ff] text-[#5b21b6]'
+                                    : 'border-[#ebd4dc] bg-white text-[#5a3b49]'
+                                }`}
+                              >
+                                {m.label}
+                              </button>
+                            ))}
+                          <button
+                            type="button"
+                            onClick={() => setMethod('other')}
+                            className={`min-h-[42px] cursor-pointer rounded-xl border-2 text-xs font-bold transition-colors sm:text-sm ${
+                              method === 'other'
+                                ? 'border-[#2c1621] bg-[#f8eef2] text-[#2c1621]'
+                                : 'border-[#ebd4dc] bg-white text-[#5a3b49]'
+                            }`}
+                          >
+                            অন্যান্য
+                          </button>
                         </div>
+
+                        {method === 'other' && (
+                          <div>
+                            <label htmlFor="pay-custom-method" className="mb-1 block text-xs font-semibold text-[#5a3b49]">
+                              পেমেন্ট মাধ্যমের নাম
+                            </label>
+                            <input
+                              id="pay-custom-method"
+                              type="text"
+                              maxLength={60}
+                              value={customMethodName}
+                              onChange={(e) => setCustomMethodName(e.target.value)}
+                              placeholder="যেমন: Rocket, Upay, Bank"
+                              className="w-full rounded-xl border border-[#e3c8d2] bg-[#fffafb] px-3.5 py-2.5 text-sm text-[#2c1621] outline-none focus:border-[#cf4370]"
+                            />
+                          </div>
+                        )}
 
                         <div>
                           <label htmlFor="pay-sender" className="mb-1 block text-xs font-semibold text-[#5a3b49]">
-                            যে নম্বর থেকে টাকা পাঠিয়েছেন
+                            যে নম্বর / অ্যাকাউন্ট থেকে টাকা পাঠিয়েছেন
                           </label>
                           <input
                             id="pay-sender"
-                            type="tel"
-                            maxLength={20}
+                            type="text"
+                            maxLength={40}
                             value={senderNumber}
                             onChange={(e) => setSenderNumber(e.target.value)}
                             placeholder="01XXXXXXXXX"
@@ -631,7 +726,7 @@ export function AccountModal({
                           <div key={req.id} className="flex items-start justify-between gap-3 py-2.5 text-xs">
                             <div>
                               <p className="font-mono font-bold text-[#2c1621]">
-                                {req.method.toUpperCase()} · {req.trxId}
+                                {formatPaymentMethodLabel(req.method, req.methodLabel)} · {req.trxId}
                               </p>
                               <p className="mt-0.5 text-[#6f4c5c] tabular-nums">
                                 ৳{toBengaliDigits(req.amount)} · {req.senderNumber} · {formatDateBn(req.createdAt)}
